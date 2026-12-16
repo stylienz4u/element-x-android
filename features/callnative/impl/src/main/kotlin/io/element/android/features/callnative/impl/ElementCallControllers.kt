@@ -8,6 +8,7 @@
 package io.element.android.features.callnative.impl
 
 import android.content.Context
+import androidx.annotation.VisibleForTesting
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
 import dev.zacsweers.metro.SingleIn
@@ -153,8 +154,11 @@ class DefaultElementCallControllers(
             .build(scope = client.sessionCoroutineScope)
     }
 
-    private suspend fun options() = ElementCallOptions(
+    @VisibleForTesting
+    internal suspend fun options() = ElementCallOptions(
         logging = loggingConfiguration(),
+        // Goes with the mediaProjection entries in this module's manifest: the system refuses a share without them.
+        isScreenSharingEnabled = true,
         // Shows the call's developer options (tile stats) in its Preferences sheet.
         isDeveloperModeEnabled = appPreferencesStore.isDeveloperModeEnabledFlow().first(),
         notification = ElementCallNotificationConfig(

@@ -69,7 +69,8 @@ enum class FeatureFlags(
         key = "feature.native_call",
         title = "Native calls (experimental)",
         description = "Place calls with the native MatrixRTC stack instead of the Element Call WebView.",
-        defaultValue = { false },
+        // On by default because only the native stack can share the screen.
+        defaultValue = { true },
         isFinished = false,
         isInLabs = true,
     ),
