@@ -134,6 +134,19 @@ class DefaultSyncPendingNotificationsRequestBuilderTest : RobolectricTest() {
             assertThat(networkRequest!!.capabilities.contains(NetworkCapabilities.NET_CAPABILITY_VALIDATED)).isFalse()
         }
     }
+
+    @Test
+    fun `build - does not wait for internet connectivity by default`() = runTest {
+        // When a push starts the app, NetworkMonitor does not know yet that the environment is air-gapped
+        val request = createSyncPendingNotificationsRequestBuilder(
+            sessionId = A_SESSION_ID,
+            isInAirGapEnvironment = false,
+            featureFlagService = FakeFeatureFlagService(),
+        )
+
+        val networkRequest = request.build().getOrThrow().first().request.workSpec.constraints.requiredNetworkRequest
+        assertThat(networkRequest!!.capabilities.contains(NetworkCapabilities.NET_CAPABILITY_VALIDATED)).isFalse()
+    }
 }
 
 private fun createSyncPendingNotificationsRequestBuilder(
