@@ -10,6 +10,7 @@ package io.element.android.libraries.pushproviders.unifiedpush
 
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 interface UnifiedPushGatewayUrlResolver {
     fun resolve(
@@ -29,9 +30,14 @@ class DefaultUnifiedPushGatewayUrlResolver(
     ): String {
         return when (gatewayResult) {
             is UnifiedPushGatewayResolverResult.Error -> {
-                // Use previous gateway if any, or the default one
-                unifiedPushStore.getPushGateway(instance)
-                    ?: defaultPushGatewayHttpUrlProvider.provide()
+                if (gatewayResult.gateway.isOnPrivateNetwork()) {
+                    // The app is not allowed to check it over http, but the homeserver can reach it, and no other gateway can deliver to it
+                    gatewayResult.gateway
+                } else {
+                    // Use previous gateway if any, or the default one
+                    unifiedPushStore.getPushGateway(instance)
+                        ?: defaultPushGatewayHttpUrlProvider.provide()
+                }
             }
             UnifiedPushGatewayResolverResult.ErrorInvalidUrl,
             UnifiedPushGatewayResolverResult.NoMatrixGateway -> {
@@ -42,4 +48,11 @@ class DefaultUnifiedPushGatewayUrlResolver(
             }
         }
     }
+}
+
+// 10.0.0.0/8, 172.16.0.0/12 and 192.168.0.0/16
+private val privateIpV4Regex = Regex("""(10\.\d{1,3}|172\.(1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}""")
+
+private fun String.isOnPrivateNetwork(): Boolean {
+    return toHttpUrlOrNull()?.host?.matches(privateIpV4Regex) == true
 }
