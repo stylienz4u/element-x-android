@@ -26,6 +26,7 @@ import io.element.android.features.enterprise.api.EnterpriseService
 import io.element.android.features.login.impl.accountprovider.AccountProviderDataSource
 import io.element.android.features.login.impl.changeserver.ChangeServerEvent
 import io.element.android.features.login.impl.changeserver.ChangeServerState
+import io.element.android.features.login.impl.localserver.LocalServersState
 import io.element.android.features.login.impl.login.LoginModeEvent
 import io.element.android.features.login.impl.login.LoginModeState
 import io.element.android.libraries.architecture.Presenter
@@ -42,6 +43,7 @@ class ConfirmAccountProviderPresenter(
     private val accountProviderDataSource: AccountProviderDataSource,
     private val loginModePresenter: Presenter<LoginModeState>,
     private val changeServerPresenter: Presenter<ChangeServerState>,
+    private val localServersPresenter: Presenter<LocalServersState>,
     private val appPreferencesStore: AppPreferencesStore,
     private val enterpriseService: EnterpriseService,
 ) : Presenter<ConfirmAccountProviderState> {
@@ -59,6 +61,7 @@ class ConfirmAccountProviderPresenter(
         val accountProvider by accountProviderDataSource.flow.collectAsState()
         val loginModeState = loginModePresenter.present()
         val changeServerState = changeServerPresenter.present()
+        val localServersState = localServersPresenter.present()
         val homeserverHistory by remember {
             appPreferencesStore.getHomeserverHistoryFlow().map { history ->
                 history.map { AccountProvider.Generic(it) }
@@ -165,6 +168,7 @@ class ConfirmAccountProviderPresenter(
             isAccountCreation = params.isAccountCreation,
             loginModeState = loginModeState,
             changeServerState = changeServerState,
+            localServersState = localServersState,
             eventSink = ::handleEvent,
         )
     }

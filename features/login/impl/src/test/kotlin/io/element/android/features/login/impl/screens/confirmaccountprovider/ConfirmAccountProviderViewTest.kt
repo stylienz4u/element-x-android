@@ -13,11 +13,16 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.AndroidComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runAndroidComposeUiTest
 import com.google.common.truth.Truth.assertThat
+import io.element.android.features.login.impl.localserver.aLocalServer
+import io.element.android.features.login.impl.localserver.aLocalServersContentFound
+import io.element.android.features.login.impl.localserver.aLocalServersState
 import io.element.android.libraries.matrix.api.auth.OAuthDetails
 import io.element.android.libraries.testtags.TestTags
 import io.element.android.tests.testutils.EnsureNeverCalled
@@ -85,6 +90,22 @@ class ConfirmAccountProviderViewTest : RobolectricTest() {
         )
         onNodeWithTag(TestTags.loginContinue.value).performClick()
         eventSink.assertSingle(ConfirmAccountProviderEvent.Continue("element.io"))
+    }
+
+    @Test
+    fun `clicking on a server found on the Wi-Fi submits its address instead of the input`() = runAndroidComposeUiTest {
+        val eventSink = EventsRecorder<ConfirmAccountProviderEvent>()
+        setConfirmAccountProviderView(
+            state = aConfirmAccountProviderState(
+                accountProviderInput = "matrix.org",
+                localServersState = aLocalServersState(
+                    content = aLocalServersContentFound(aLocalServer(name = "Office", address = "192.168.1.57:8008")),
+                ),
+                eventSink = eventSink,
+            )
+        )
+        onNodeWithText("Office").performScrollTo().performClick()
+        eventSink.assertSingle(ConfirmAccountProviderEvent.Continue("http://192.168.1.57:8008"))
     }
 
     private fun AndroidComposeUiTest<ComponentActivity>.setConfirmAccountProviderView(

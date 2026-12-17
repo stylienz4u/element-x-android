@@ -10,6 +10,7 @@ package io.element.android.features.login.impl.screens.confirmaccountprovider
 
 import androidx.compose.foundation.text.input.TextFieldState
 import io.element.android.features.login.impl.changeserver.ChangeServerState
+import io.element.android.features.login.impl.localserver.LocalServersState
 import io.element.android.features.login.impl.login.LoginModeState
 import io.element.android.libraries.architecture.AsyncData
 
@@ -20,6 +21,7 @@ data class ConfirmAccountProviderState(
     val isAccountCreation: Boolean,
     val loginModeState: LoginModeState,
     val changeServerState: ChangeServerState,
+    val localServersState: LocalServersState,
     val eventSink: (ConfirmAccountProviderEvent) -> Unit
 ) {
     val submitEnabled: Boolean

@@ -18,6 +18,7 @@ import io.element.android.features.login.impl.accountprovider.AccountProviderDat
 import io.element.android.features.login.impl.accountprovider.anAccountProviderDataSource
 import io.element.android.features.login.impl.changeserver.ChangeServerPresenter
 import io.element.android.features.login.impl.localnetwork.LocalNetworkPermissionGate
+import io.element.android.features.login.impl.localserver.aLocalServersState
 import io.element.android.features.login.impl.login.LoginMode
 import io.element.android.features.login.impl.screens.createaccount.AccountCreationNotSupported
 import io.element.android.features.login.impl.screens.onboarding.createLoginModePresenter
@@ -604,5 +605,6 @@ class ConfirmAccountProviderPresenterTest {
                 permissionsPresenterFactory = FakePermissionsPresenterFactory(FakePermissionsPresenter()),
             ),
         ),
+        localServersPresenter = { aLocalServersState() },
     )
 }

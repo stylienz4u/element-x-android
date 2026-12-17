@@ -12,6 +12,9 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
 import io.element.android.features.login.impl.changeserver.ChangeServerState
 import io.element.android.features.login.impl.changeserver.aChangeServerState
+import io.element.android.features.login.impl.localserver.LocalServersState
+import io.element.android.features.login.impl.localserver.aLocalServersContentFound
+import io.element.android.features.login.impl.localserver.aLocalServersState
 import io.element.android.features.login.impl.login.LoginModeState
 import io.element.android.features.login.impl.login.aLoginModeState
 import io.element.android.features.login.impl.screens.createaccount.AccountCreationNotSupported
@@ -32,6 +35,9 @@ open class ConfirmAccountProviderStatePreviewParam : PreviewParameterProvider<Co
                 isAccountCreation = true,
                 loginModeState = aLoginModeState(loginMode = AsyncData.Failure(AccountCreationNotSupported())),
             ),
+            aConfirmAccountProviderState(
+                localServersState = aLocalServersState(content = aLocalServersContentFound()),
+            ),
         )
 }
 
@@ -41,6 +47,7 @@ internal fun aConfirmAccountProviderState(
     isAccountCreation: Boolean = false,
     loginModeState: LoginModeState = aLoginModeState(),
     changeServerState: ChangeServerState = aChangeServerState(),
+    localServersState: LocalServersState = aLocalServersState(),
     eventSink: (ConfirmAccountProviderEvent) -> Unit = {},
 ) = ConfirmAccountProviderState(
     accountProviderInput = TextFieldState(accountProviderInput),
@@ -48,5 +55,6 @@ internal fun aConfirmAccountProviderState(
     isAccountCreation = isAccountCreation,
     loginModeState = loginModeState,
     changeServerState = changeServerState,
+    localServersState = localServersState,
     eventSink = eventSink
 )

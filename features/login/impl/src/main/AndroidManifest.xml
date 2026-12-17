@@ -7,6 +7,9 @@
   -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- To look for homeservers on the current Wi-Fi -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <queries>
         <!-- To open URL in CustomTab (prefetch, etc.). It makes CustomTabsClient.getPackageName() work
          see https://developer.android.com/training/package-visibility/use-cases#open-urls-custom-tabs -->

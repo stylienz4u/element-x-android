@@ -14,6 +14,8 @@ import dev.zacsweers.metro.Binds
 import dev.zacsweers.metro.ContributesTo
 import io.element.android.features.login.impl.changeserver.ChangeServerPresenter
 import io.element.android.features.login.impl.changeserver.ChangeServerState
+import io.element.android.features.login.impl.localserver.LocalServersPresenter
+import io.element.android.features.login.impl.localserver.LocalServersState
 import io.element.android.features.login.impl.login.LoginModePresenter
 import io.element.android.features.login.impl.login.LoginModeState
 import io.element.android.libraries.architecture.Presenter
@@ -23,6 +25,9 @@ import io.element.android.libraries.architecture.Presenter
 interface LoginBindingContainer {
     @Binds
     fun bindChangeServerPresenter(presenter: ChangeServerPresenter): Presenter<ChangeServerState>
+
+    @Binds
+    fun bindLocalServersPresenter(presenter: LocalServersPresenter): Presenter<LocalServersState>
 
     @Binds
     fun bindLoginModePresenter(presenter: LoginModePresenter): Presenter<LoginModeState>

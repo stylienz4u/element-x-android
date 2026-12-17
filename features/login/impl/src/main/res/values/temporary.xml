@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="screen_change_server_local_servers_action_search">"Find a server on this Wi-Fi"</string>
+  <string name="screen_change_server_local_servers_not_on_wifi">"Connect to Wi-Fi to find a server near you."</string>
+  <string name="screen_change_server_local_servers_nothing_found">"No server found on this Wi-Fi. You can type its address above."</string>
+  <string name="screen_change_server_local_servers_searching">"Looking for a server on this Wi-Fi…"</string>
+  <string name="screen_change_server_local_servers_status_checking">"Checking…"</string>
+  <string name="screen_change_server_local_servers_status_reachable">"Ready (%1$d ms)"</string>
+  <string name="screen_change_server_local_servers_status_unreachable">"Not answering. Try turning off mobile data."</string>
+  <string name="screen_change_server_local_servers_title">"Found on this Wi-Fi"</string>
+  <string name="screen_change_server_local_servers_warning">"Only choose a server you know."</string>
+</resources>
