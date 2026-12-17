@@ -22,6 +22,7 @@ import io.element.android.libraries.permissions.api.localnetwork.LocalNetworkPer
 import io.element.android.libraries.sessionstorage.api.SessionData
 import io.element.android.libraries.sessionstorage.api.SessionStore
 import io.element.android.libraries.sessionstorage.api.toUserListFlow
+import io.element.android.services.toolbox.api.systemclock.SystemClock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -36,6 +37,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 @SingleIn(AppScope::class)
@@ -50,6 +52,7 @@ class DefaultLocalServerFollower(
     private val serverMovedNotifier: ServerMovedNotifier,
     private val localNetworkAddressClassifier: LocalNetworkAddressClassifier,
     private val localNetworkPermissionAdvisor: LocalNetworkPermissionAdvisor,
+    private val systemClock: SystemClock,
 ) : LocalServerFollower {
     private enum class Result { Found, NotFound, Unknown }
 
@@ -108,9 +111,12 @@ class DefaultLocalServerFollower(
     }
 
     /**
-     * The first server met is trusted, like the address typed by the user was. From then on, only this one is accepted.
+     * The server met right after signing in is trusted, like the address typed by the user was. From then on, only this one is accepted.
+     * Never later: most homeservers do not know this question, and on another Wi-Fi, somebody else can have their address and answer it.
      */
     private suspend fun remember(sessionId: SessionId, session: SessionData, address: ServerAddress): Result {
+        val sessionAge = session.loginTimestamp?.let { systemClock.epochMillis() - it.time }
+        if (sessionAge == null || sessionAge !in 0..MAX_AGE_TO_REMEMBER.inWholeMilliseconds) return Result.Found
         val identity = serverIdentityProbe.probe(address)?.takeIf { it.serverName == sessionId.domainName } ?: return Result.Unknown
         serverIdentityStore.set(session, identity)
         Timber.i("The server of $sessionId can be followed")
@@ -135,5 +141,6 @@ class DefaultLocalServerFollower(
         val SECOND_CHECK_DELAY = 1.seconds
         val FIRST_SEARCH_DURATION = 8.seconds
         val MAX_SEARCH_DURATION = 64.seconds
+        val MAX_AGE_TO_REMEMBER = 5.minutes
     }
 }

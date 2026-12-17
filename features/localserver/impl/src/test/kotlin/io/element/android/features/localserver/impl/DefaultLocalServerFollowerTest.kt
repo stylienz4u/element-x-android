@@ -17,6 +17,7 @@ import io.element.android.libraries.permissions.test.FakeLocalNetworkPermissionA
 import io.element.android.libraries.sessionstorage.api.SessionData
 import io.element.android.libraries.sessionstorage.test.InMemorySessionStore
 import io.element.android.libraries.sessionstorage.test.aSessionData
+import io.element.android.services.toolbox.test.systemclock.FakeSystemClock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -25,12 +26,14 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import java.util.Date
 
 private val aUserId = SessionId("@alice:chat.internal")
 private val aServer = ServerIdentity("chat.internal", "its key")
 private val anotherServer = ServerIdentity("chat.internal", "another key")
 private val oldAddress = ServerAddress("192.168.1.5", 8008)
 private val newAddress = ServerAddress("192.168.1.9", 8008)
+private const val LOGIN_TIME = 1_800_000_000_000L
 
 class DefaultLocalServerFollowerTest {
     private val probe = FakeServerIdentityProbe()
@@ -38,6 +41,7 @@ class DefaultLocalServerFollowerTest {
     private val search = FakeLocalServerSearch { _, _ -> null }
     private val notifier = FakeServerMovedNotifier()
     private val wifiMonitor = FakeWifiMonitor()
+    private val clock = FakeSystemClock(epochMillisResult = LOGIN_TIME + 10_000)
     private val switches = mutableListOf<Pair<SessionId, String>>()
 
     @Test
@@ -53,6 +57,31 @@ class DefaultLocalServerFollowerTest {
         probe.identities[oldAddress] = aServer.copy(serverName = "other.internal")
         createFollower().followOnce(aUserId)
         assertThat(identityStore.identities).isEmpty()
+    }
+
+    @Test
+    fun `followOnce - only the server met right after signing in is remembered`() = runTest {
+        // For instance an ordinary homeserver, then another Wi-Fi where somebody else has its address
+        probe.identities[oldAddress] = aServer
+        listOf(LOGIN_TIME + 5 * 60_000 + 1, LOGIN_TIME + 365 * 24 * 3_600_000L, LOGIN_TIME - 1).forEach { now ->
+            clock.epochMillisResult = now
+            createFollower().followOnce(aUserId)
+        }
+        createFollower(aSession().copy(loginTimestamp = null)).followOnce(aUserId)
+        assertThat(identityStore.identities).isEmpty()
+        assertThat(probe.probed).isEmpty()
+        clock.epochMillisResult = LOGIN_TIME + 5 * 60_000
+        createFollower().followOnce(aUserId)
+        assertThat(identityStore.identities).hasSize(1)
+    }
+
+    @Test
+    fun `followOnce - the server is followed long after signing in`() = runTest {
+        clock.epochMillisResult = LOGIN_TIME + 365 * 24 * 3_600_000L
+        identityStore.identities[aUserId.value] = aServer
+        search.result = { _, _ -> newAddress }
+        createFollower().followOnce(aUserId)
+        assertThat(switches).hasSize(1)
     }
 
     @Test
@@ -180,9 +209,12 @@ class DefaultLocalServerFollowerTest {
     @Test
     fun `followAll - a server which can not prove who it is is asked less and less`() = runTest {
         val job = launch { createFollower().followAll() }
-        advanceTimeBy(10 * 60_000)
-        // After 0, 8, 24, 56, 120 seconds, then every 64 seconds
-        assertThat(probe.probed).hasSize(12)
+        advanceTimeBy(4 * 60_000)
+        // After 0, 8, 24, 56, 120, 184 seconds
+        assertThat(probe.probed).hasSize(6)
+        clock.epochMillisResult = LOGIN_TIME + 24 * 3_600_000L
+        advanceTimeBy(24 * 3_600_000L)
+        assertThat(probe.probed).hasSize(6)
         assertThat(search.durations).isEmpty()
         job.cancel()
     }
@@ -221,7 +253,7 @@ class DefaultLocalServerFollowerTest {
         sessionId = aUserId.value,
         homeserverUrl = homeserverUrl,
         isTokenValid = true,
-    )
+    ).copy(loginTimestamp = Date(LOGIN_TIME))
 
     private fun createFollower(
         session: SessionData = aSession(),
@@ -241,6 +273,7 @@ class DefaultLocalServerFollowerTest {
                 sessionStore.getSession(sessionId.value)?.let { sessionStore.updateData(it.copy(homeserverUrl = url)) }
             },
             serverMovedNotifier = notifier,
+            systemClock = clock,
             localNetworkAddressClassifier = aClassifier,
             localNetworkPermissionAdvisor = FakeLocalNetworkPermissionAdvisor(shouldPrompt = shouldRequestPermission),
         )
