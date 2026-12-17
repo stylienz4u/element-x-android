@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -92,7 +93,15 @@ class DefaultLocalServerFollower(
         val session = sessionStore.getSession(sessionId.value)?.takeIf { it.isTokenValid } ?: return Result.Found
         val address = session.localAddress() ?: return Result.Found
         val knownIdentity = serverIdentityStore.get(session) ?: return remember(sessionId, session, address)
-        if (isStillAt(address, knownIdentity)) return Result.Found
+        var identity = serverIdentityProbe.probe(address)
+        if (identity != knownIdentity) {
+            // Without it, no local server can be reached
+            if (!wifiMonitor.isConnected().first()) return Result.NotFound
+            // It may just be starting again
+            delay(SECOND_CHECK_DELAY)
+            identity = serverIdentityProbe.probe(address)
+        }
+        if (identity == knownIdentity) return Result.Found
         val newAddress = localServerSearch.find(knownIdentity, address.port, searchDuration) ?: return Result.NotFound
         if (newAddress != address) {
             // Never stop half way, the session would have no client
@@ -124,13 +133,6 @@ class DefaultLocalServerFollower(
         return Result.Found
     }
 
-    private suspend fun isStillAt(address: ServerAddress, identity: ServerIdentity): Boolean {
-        if (serverIdentityProbe.probe(address) == identity) return true
-        // It may just be starting again
-        delay(SECOND_CHECK_DELAY)
-        return serverIdentityProbe.probe(address) == identity
-    }
-
     private suspend fun SessionData.localAddress(): ServerAddress? {
         return ServerAddress.fromUrl(homeserverUrl)
             ?.takeIf { localNetworkAddressClassifier.classify(it.url) == LocalNetworkClassification.LocalIp }
@@ -141,7 +143,9 @@ class DefaultLocalServerFollower(
         val CHECK_INTERVAL = 10.seconds
         val SECOND_CHECK_DELAY = 1.seconds
         val FIRST_SEARCH_DURATION = 8.seconds
-        val MAX_SEARCH_DURATION = 64.seconds
+
+        // Each search tries all the addresses around once, which is of no use most of the time on the Wi-Fi of somebody else
+        val MAX_SEARCH_DURATION = 256.seconds
         val MAX_AGE_TO_REMEMBER = 5.minutes
     }
 }

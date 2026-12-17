@@ -66,9 +66,10 @@ class DefaultLocalServerSearch(
         .flatMapLatest { addresses ->
             flow {
                 // A server which starts can be announced before it answers
+                var attempts = 0
                 while (addresses.isNotEmpty()) {
                     emitAll(addresses.asFlow().onlyServer(identity))
-                    delay(RETRY_DELAY)
+                    delay(if (++attempts < FAST_ATTEMPTS) RETRY_DELAY else SLOW_RETRY_DELAY)
                 }
             }
         }
@@ -85,7 +86,9 @@ class DefaultLocalServerSearch(
     private companion object {
         const val SERVICE_TYPE = "_matrix-client._tcp"
         const val MAX_CONCURRENT_PROBES = 8
+        const val FAST_ATTEMPTS = 10
         val RETRY_DELAY = 3.seconds
+        val SLOW_RETRY_DELAY = 30.seconds
         val SCAN_DELAY = 2.seconds
     }
 }

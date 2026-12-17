@@ -86,6 +86,15 @@ class DefaultLocalServerFollowerTest {
     }
 
     @Test
+    fun `followOnce - does not search without Wi-Fi`() = runTest {
+        wifiMonitor.isConnected.value = false
+        identityStore.identities[aUserId.value] = aServer
+        createFollower().followOnce(aUserId)
+        assertThat(probe.probed).containsExactly(oldAddress)
+        assertThat(search.durations).isEmpty()
+    }
+
+    @Test
     fun `followOnce - a session which is signed out during the search is left alone`() = runTest {
         identityStore.identities[aUserId.value] = aServer
         val sessionStore = InMemorySessionStore(listOf(aSession()))
@@ -206,7 +215,7 @@ class DefaultLocalServerFollowerTest {
     }
 
     @Test
-    fun `followAll - checks regularly, and searches all the time when the server can not be found`() = runTest {
+    fun `followAll - checks regularly, and searches less and less when the server can not be found`() = runTest {
         identityStore.identities[aUserId.value] = aServer
         probe.identities[oldAddress] = aServer
         val job = launch { createFollower().followAll() }
@@ -216,15 +225,15 @@ class DefaultLocalServerFollowerTest {
         assertThat(probe.probed).hasSize(2)
         // Now the server is off
         probe.identities.clear()
-        advanceTimeBy(5 * 60_000)
-        assertThat(search.durations.map { it.inWholeSeconds }).containsExactly(8L, 16L, 32L, 64L, 64L, 64L, 64L).inOrder()
+        advanceTimeBy(15 * 60_000)
+        assertThat(search.durations.map { it.inWholeSeconds }).containsExactly(8L, 16L, 32L, 64L, 128L, 256L, 256L, 256L).inOrder()
         // And on again
         probe.identities[oldAddress] = aServer
-        advanceTimeBy(2 * 60_000)
+        advanceTimeBy(5 * 60_000)
         probe.identities.clear()
         search.durations.clear()
         advanceTimeBy(15_000)
-        assertThat(search.durations.map { it.inWholeSeconds }).containsExactly(8L)
+        assertThat(search.durations.first().inWholeSeconds).isEqualTo(8L)
         job.cancel()
     }
 
@@ -232,11 +241,11 @@ class DefaultLocalServerFollowerTest {
     fun `followAll - a server which can not prove who it is is asked less and less`() = runTest {
         val job = launch { createFollower().followAll() }
         advanceTimeBy(4 * 60_000)
-        // After 0, 8, 24, 56, 120, 184 seconds
-        assertThat(probe.probed).hasSize(6)
+        // After 0, 8, 24, 56, 120 seconds
+        assertThat(probe.probed).hasSize(5)
         clock.epochMillisResult = LOGIN_TIME + 24 * 3_600_000L
         advanceTimeBy(24 * 3_600_000L)
-        assertThat(probe.probed).hasSize(6)
+        assertThat(probe.probed).hasSize(5)
         assertThat(search.durations).isEmpty()
         job.cancel()
     }

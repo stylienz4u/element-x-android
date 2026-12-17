@@ -59,7 +59,9 @@ class DefaultLocalNetworkScanner(
         val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
         val network = connectivityManager.activeNetwork ?: return null
         val isLocalNetwork = connectivityManager.getNetworkCapabilities(network)?.run {
-            hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            // Through a VPN, the addresses around are not the ones of the local network
+            !hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                (hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
         }
         if (isLocalNetwork != true) return null
         return connectivityManager.getLinkProperties(network)?.linkAddresses

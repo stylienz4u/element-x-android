@@ -96,6 +96,14 @@ class DefaultLocalServerSearchTest {
     }
 
     @Test
+    fun `find - another server which stays on the network is asked less often`() = runTest {
+        probe.identities[anotherAddress] = anotherServer
+        assertThat(createSearch(aBrowser(aService(anotherAddress.host))).find(aServer, 8008, 256.seconds)).isNull()
+        // 10 times every 3 seconds, then every 30 seconds
+        assertThat(probe.probed).hasSize(17)
+    }
+
+    @Test
     fun `find - the addresses around are tried only once`() = runTest {
         val scanner = FakeLocalNetworkScanner(listOf(anotherAddress))
         assertThat(createSearch(scanner = scanner).find(aServer, 8008, 60.seconds)).isNull()

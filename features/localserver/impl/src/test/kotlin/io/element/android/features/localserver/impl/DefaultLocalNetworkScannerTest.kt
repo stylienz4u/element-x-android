@@ -36,10 +36,12 @@ class DefaultLocalNetworkScannerTest {
     }
 
     @Test
-    fun `scan - not on mobile data, with a public address, or without a network`() {
+    fun `scan - not on mobile data, through a VPN, with a public address, or without a network`() {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             listOf(
-                createScanner(transport = NetworkCapabilities.TRANSPORT_CELLULAR),
+                createScanner(NetworkCapabilities.TRANSPORT_CELLULAR),
+                // A VPN also has the transport of the network below it, but the addresses are the ones of the VPN
+                createScanner(NetworkCapabilities.TRANSPORT_WIFI, NetworkCapabilities.TRANSPORT_VPN),
                 createScanner(ownAddress = "8.8.8.8"),
                 createScanner(ownAddress = "fe80::1"),
                 createScanner(hasNetwork = false),
@@ -83,7 +85,7 @@ class DefaultLocalNetworkScannerTest {
     }
 
     private fun createScanner(
-        transport: Int = NetworkCapabilities.TRANSPORT_WIFI,
+        vararg transports: Int = intArrayOf(NetworkCapabilities.TRANSPORT_WIFI),
         ownAddress: String = "127.0.0.2",
         hasNetwork: Boolean = true,
     ): DefaultLocalNetworkScanner {
@@ -94,7 +96,7 @@ class DefaultLocalNetworkScannerTest {
         }
         val connectivityManager = mockk<ConnectivityManager> {
             every { activeNetwork } returns network.takeIf { hasNetwork }
-            every { getNetworkCapabilities(network) } returns mockk { every { hasTransport(any()) } answers { firstArg<Int>() == transport } }
+            every { getNetworkCapabilities(network) } returns mockk { every { hasTransport(any()) } answers { firstArg<Int>() in transports } }
             every { getLinkProperties(network) } returns mockk { every { linkAddresses } returns listOf(linkAddress) }
         }
         return DefaultLocalNetworkScanner(
