@@ -20,6 +20,7 @@ import io.element.android.libraries.featureflag.api.FeatureFlagService
 import io.element.android.libraries.featureflag.api.FeatureFlags
 import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.libraries.matrix.api.paths.SessionPaths
+import io.element.android.libraries.matrix.api.server.SessionServerChecker
 import io.element.android.libraries.matrix.impl.analytics.UtdTracker
 import io.element.android.libraries.matrix.impl.paths.getSessionPaths
 import io.element.android.libraries.matrix.impl.scanner.RustContentScanner
@@ -64,6 +65,7 @@ class RustMatrixClientFactory(
     private val sqliteStoreBuilderProvider: SqliteStoreBuilderProvider,
     private val clientBuilderEnterpriseHook: ClientBuilderEnterpriseHook,
     private val innerMatrixClientFactory: RustMatrixClient.Factory,
+    private val sessionServerChecker: SessionServerChecker,
 ) {
     /**
      * Create a new [RustClientSessionDelegate]. Each client must have its own instance, since the delegate
@@ -73,6 +75,7 @@ class RustMatrixClientFactory(
         sessionStore = sessionStore,
         appCoroutineScope = appCoroutineScope,
         analyticsService = analyticsService,
+        sessionServerChecker = sessionServerChecker,
     )
 
     suspend fun create(sessionData: SessionData): RustMatrixClient = withContext(coroutineDispatchers.io) {

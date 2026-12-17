@@ -30,6 +30,7 @@ import io.element.android.libraries.matrix.test.A_USER_ID
 import io.element.android.libraries.matrix.test.A_USER_ID_2
 import io.element.android.libraries.matrix.test.A_USER_NAME
 import io.element.android.libraries.matrix.test.scanner.FakeContentScanner
+import io.element.android.libraries.matrix.test.server.FakeSessionServerChecker
 import io.element.android.libraries.sessionstorage.api.SessionStore
 import io.element.android.libraries.sessionstorage.test.InMemorySessionStore
 import io.element.android.libraries.sessionstorage.test.aSessionData
@@ -427,6 +428,57 @@ class RustMatrixClientTest {
     }
 
     @Test
+    fun `an auth error from the homeserver of the session ends it`() = runTest {
+        val sessionStore = aSessionStoreWithCurrentSession()
+        val delegate = aRustClientSessionDelegate(
+            sessionStore = sessionStore,
+            sessionServerChecker = FakeSessionServerChecker { sessionId ->
+                assertThat(sessionId).isEqualTo(A_USER_ID)
+                false
+            },
+        )
+        val client = createRustMatrixClient(sessionStore = sessionStore, sessionDelegate = delegate)
+        assertThat(sessionStore.getSession(A_USER_ID.value)!!.isTokenValid).isTrue()
+        delegate.didReceiveAuthError(isSoftLogout = false)
+        assertThat(sessionStore.getSession(A_USER_ID.value)!!.isTokenValid).isFalse()
+        client.destroy()
+    }
+
+    @Test
+    fun `an auth error from another homeserver at the same address is ignored, the next one is not`() = runTest {
+        val sessionStore = aSessionStoreWithCurrentSession()
+        var isAnotherServer = true
+        val delegate = aRustClientSessionDelegate(
+            sessionStore = sessionStore,
+            sessionServerChecker = FakeSessionServerChecker { isAnotherServer },
+        )
+        val client = createRustMatrixClient(sessionStore = sessionStore, sessionDelegate = delegate)
+        delegate.didReceiveAuthError(isSoftLogout = false)
+        assertThat(sessionStore.getSession(A_USER_ID.value)!!.isTokenValid).isTrue()
+        isAnotherServer = false
+        delegate.didReceiveAuthError(isSoftLogout = false)
+        assertThat(sessionStore.getSession(A_USER_ID.value)!!.isTokenValid).isFalse()
+        client.destroy()
+    }
+
+    @Test
+    fun `an auth error is ignored when the client is destroyed in the meantime`() = runTest {
+        val sessionStore = aSessionStoreWithCurrentSession()
+        lateinit var delegate: RustClientSessionDelegate
+        delegate = aRustClientSessionDelegate(
+            sessionStore = sessionStore,
+            sessionServerChecker = FakeSessionServerChecker {
+                delegate.clearCurrentClient()
+                false
+            },
+        )
+        val client = createRustMatrixClient(sessionStore = sessionStore, sessionDelegate = delegate)
+        delegate.didReceiveAuthError(isSoftLogout = false)
+        assertThat(sessionStore.getSession(A_USER_ID.value)!!.isTokenValid).isTrue()
+        client.destroy()
+    }
+
+    @Test
     fun `when logout fails, the session is restored and still usable`() = runTest {
         val setDelegateResult = lambdaRecorder<ClientDelegate?, Unit> { }
         val events = mutableListOf<String>()
@@ -556,7 +608,7 @@ class RustMatrixClientTest {
     )
 
     private fun aSessionStoreWithCurrentSession() = InMemorySessionStore(
-        initialList = listOf(aSessionData(sessionId = A_USER_ID.value)),
+        initialList = listOf(aSessionData(sessionId = A_USER_ID.value, isTokenValid = true)),
         updateUserProfileResult = { _, _, _, _ -> },
     )
 
@@ -588,14 +640,13 @@ class RustMatrixClientTest {
             updateUserProfileResult = { _, _, _, _ -> },
         ),
         sessionPaths: SessionPaths = SessionPaths(fileDirectory = File("files"), cacheDirectory = File("cache")),
+        sessionDelegate: RustClientSessionDelegate = aRustClientSessionDelegate(sessionStore = sessionStore),
     ) = RustMatrixClient(
         innerClient = client,
         sessionPaths = sessionPaths,
         sessionStore = sessionStore,
         appCoroutineScope = backgroundScope,
-        sessionDelegate = aRustClientSessionDelegate(
-            sessionStore = sessionStore,
-        ),
+        sessionDelegate = sessionDelegate,
         innerSyncService = innerSyncService,
         dispatchers = testCoroutineDispatchers(),
         baseCacheDirectory = File(""),
