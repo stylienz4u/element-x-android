@@ -9,6 +9,7 @@
 package io.element.android.features.ftue.impl.sessionverification.choosemode
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import com.bumble.appyx.core.modality.BuildContext
 import com.bumble.appyx.core.node.Node
@@ -40,6 +41,15 @@ class ChooseSelfVerificationModeNode(
     @Composable
     override fun View(modifier: Modifier) {
         val state = presenter.present()
+
+        // Without another device and without a recovery key there is nothing to choose, only two disabled buttons.
+        // The reset screen explains the situation, and lets the user come back here as soon as there is another option.
+        val isResetTheOnlyOption = state.buttonsState.dataOrNull()?.hasConfirmationOptions == false
+        LaunchedEffect(isResetTheOnlyOption) {
+            if (isResetTheOnlyOption) {
+                callback.navigateToResetKey()
+            }
+        }
 
         ChooseSelfVerificationModeView(
             state = state,
