@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="local_server_channel_name_android">"Chat server address"</string>
+  <string name="local_server_moved_message_android">"You are connected again."</string>
+  <string name="local_server_moved_title_android">"Chat server found at a new address"</string>
+</resources>

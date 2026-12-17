@@ -17,7 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.bumble.appyx.core.composable.PermanentChild
 import com.bumble.appyx.core.modality.BuildContext
 import com.bumble.appyx.core.navigation.NavElements
@@ -51,6 +53,7 @@ import io.element.android.appnav.verification.IncomingVerificationRequestObserve
 import io.element.android.appnav.verification.OtherSessionIncomingVerificationNode
 import io.element.android.appnav.verification.OtherSessionVerificationNode
 import io.element.android.features.announcement.api.AnnouncementService
+import io.element.android.features.localserver.api.LocalServerFollower
 import io.element.android.features.login.api.LoginParams
 import io.element.android.features.login.api.accesscontrol.AccountProviderAccessControl
 import io.element.android.features.rageshake.api.bugreport.BugReportEntryPoint
@@ -123,6 +126,7 @@ class RootFlowNode(
     private val analyticsColdStartWatcher: AnalyticsColdStartWatcher,
     private val incomingVerificationRequestObserver: IncomingVerificationRequestObserver,
     private val shareEntryPoint: ShareEntryPoint,
+    private val localServerFollower: LocalServerFollower,
     @AppCoroutineScope private val appCoroutineScope: CoroutineScope,
 ) : BaseFlowNode<RootFlowNode.NavTarget>(
     backstack = BackStack(
@@ -164,6 +168,7 @@ class RootFlowNode(
         }
         observeIncomingVerificationRequests()
         observeRemovedSessions()
+        followLocalServers()
         super.onBuilt()
     }
 
@@ -272,6 +277,12 @@ class RootFlowNode(
                 }
             }
             .launchIn(lifecycleScope)
+    }
+
+    private fun followLocalServers() = lifecycleScope.launch {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            localServerFollower.followAll()
+        }
     }
 
     private fun observeIncomingVerificationRequests() {

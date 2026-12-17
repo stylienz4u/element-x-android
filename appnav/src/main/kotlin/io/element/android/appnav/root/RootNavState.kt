@@ -15,7 +15,7 @@ import io.element.android.libraries.sessionstorage.api.LoggedInState
  */
 data class RootNavState(
     /**
-     * This value is incremented when a clear cache is done.
+     * This value is incremented when a clear cache is done, or when the homeserver url has changed.
      * Can be useful to track to force ui state to re-render
      */
     val cacheIndex: Int,

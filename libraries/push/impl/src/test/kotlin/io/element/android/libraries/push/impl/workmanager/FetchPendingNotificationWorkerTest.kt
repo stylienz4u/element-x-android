@@ -16,6 +16,7 @@ import androidx.work.impl.utils.taskexecutor.WorkManagerTaskExecutor
 import androidx.work.workDataOf
 import com.google.common.truth.Truth.assertThat
 import com.google.common.util.concurrent.ListenableFuture
+import io.element.android.features.localserver.test.FakeLocalServerFollower
 import io.element.android.features.networkmonitor.api.NetworkStatus
 import io.element.android.features.networkmonitor.test.FakeNetworkMonitor
 import io.element.android.libraries.matrix.api.core.SessionId
@@ -288,9 +289,33 @@ class FetchPendingNotificationWorkerTest : RobolectricTest() {
         }
     }
 
+    @Test
+    fun `test - the server is looked for before fetching the events`() = runTest {
+        val callOrder = mutableListOf<String>()
+        val worker = createWorker(
+            input = "@alice:matrix.org",
+            localServerFollower = FakeLocalServerFollower(followOnceLambda = { callOrder += "follow $it" }),
+            eventResolver = FakeNotifiableEventResolver(resolveEventsResult = { _, _ ->
+                callOrder += "resolve"
+                Result.success(emptyMap())
+            }),
+            pushHistoryService = FakePushHistoryService(
+                getPendingPushRequests = { _, _ -> Result.success(listOf(aPushRequest())) },
+                replacePushRequests = { Result.success(Unit) },
+                removeOldPushRequests = { Result.success(Unit) },
+            ),
+            resultProcessor = FakeNotificationResultProcessor(emit = {}),
+        )
+
+        worker.doWork()
+
+        assertThat(callOrder).containsExactly("follow @alice:matrix.org", "resolve").inOrder()
+    }
+
     private fun TestScope.createWorker(
         input: String,
         networkMonitor: FakeNetworkMonitor = FakeNetworkMonitor(),
+        localServerFollower: FakeLocalServerFollower = FakeLocalServerFollower(),
         eventResolver: FakeNotifiableEventResolver = FakeNotifiableEventResolver(resolveEventsResult = { _, _ -> Result.success(emptyMap()) }),
         syncOnNotifiableEvent: SyncOnNotifiableEvent = SyncOnNotifiableEvent {},
         analyticsService: FakeAnalyticsService = FakeAnalyticsService(),
@@ -303,6 +328,7 @@ class FetchPendingNotificationWorkerTest : RobolectricTest() {
         params = createWorkerParams(workDataOf("session_id" to input)),
         context = InstrumentationRegistry.getInstrumentation().context,
         networkMonitor = networkMonitor,
+        localServerFollower = localServerFollower,
         eventResolver = eventResolver,
         syncOnNotifiableEvent = syncOnNotifiableEvent,
         analyticsService = analyticsService,

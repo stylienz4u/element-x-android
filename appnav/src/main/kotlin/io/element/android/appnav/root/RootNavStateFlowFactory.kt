@@ -11,6 +11,7 @@ package io.element.android.appnav.root
 import com.bumble.appyx.core.state.MutableSavedStateMap
 import com.bumble.appyx.core.state.SavedStateMap
 import dev.zacsweers.metro.Inject
+import io.element.android.appnav.session.DefaultSessionHomeserverSwitcher
 import io.element.android.appnav.session.MatrixSessionCache
 import io.element.android.features.preferences.api.CacheService
 import io.element.android.libraries.matrixmedia.api.ImageLoaderHolder
@@ -19,6 +20,7 @@ import io.element.android.libraries.sessionstorage.api.SessionStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 
 private const val SAVE_INSTANCE_KEY = "io.element.android.x.RootNavStateFlowFactory.SAVE_INSTANCE_KEY"
@@ -34,6 +36,7 @@ class RootNavStateFlowFactory(
     private val matrixSessionCache: MatrixSessionCache,
     private val imageLoaderHolder: ImageLoaderHolder,
     private val sessionPreferencesStoreFactory: SessionPreferencesStoreFactory,
+    private val sessionHomeserverSwitcher: DefaultSessionHomeserverSwitcher,
 ) {
     private var currentCacheIndex = 0
 
@@ -54,11 +57,11 @@ class RootNavStateFlowFactory(
     }
 
     /**
-     * @return a flow of integer, where each time a clear cache is done, we have a new incremented value.
+     * @return a flow of integer, where each time a clear cache is done, or the homeserver url has changed, we have a new incremented value.
      */
     private fun cacheIndexFlow(savedStateMap: SavedStateMap?): Flow<Int> {
         val initialCacheIndex = savedStateMap.getCacheIndexOrDefault()
-        return cacheService.clearedCacheEventFlow
+        val clearedCacheFlow = cacheService.clearedCacheEventFlow
             .onEach { sessionId ->
                 matrixSessionCache.remove(sessionId)
                 // Ensure image loader will be recreated with the new MatrixClient
@@ -66,6 +69,7 @@ class RootNavStateFlowFactory(
                 // Also remove cached value for SessionPreferencesStore
                 sessionPreferencesStoreFactory.remove(sessionId)
             }
+        return merge(clearedCacheFlow, sessionHomeserverSwitcher.displayedSessionSwitched)
             .toIndexFlow(initialCacheIndex)
             .onEach { cacheIndex ->
                 currentCacheIndex = cacheIndex

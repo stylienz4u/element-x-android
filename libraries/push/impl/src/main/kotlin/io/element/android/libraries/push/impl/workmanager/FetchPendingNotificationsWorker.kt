@@ -18,6 +18,7 @@ import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
 import dev.zacsweers.metro.ContributesIntoMap
 import dev.zacsweers.metro.binding
+import io.element.android.features.localserver.api.LocalServerFollower
 import io.element.android.features.networkmonitor.api.NetworkMonitor
 import io.element.android.features.networkmonitor.api.NetworkStatus
 import io.element.android.libraries.core.extensions.runCatchingExceptions
@@ -57,6 +58,7 @@ class FetchPendingNotificationsWorker(
     @ApplicationContext private val context: Context,
     private val pushHistoryService: PushHistoryService,
     private val networkMonitor: NetworkMonitor,
+    private val localServerFollower: LocalServerFollower,
     private val eventResolver: NotifiableEventResolver,
     private val syncOnNotifiableEvent: SyncOnNotifiableEvent,
     private val resultProcessor: NotificationResultProcessor,
@@ -105,6 +107,8 @@ class FetchPendingNotificationsWorker(
         }
 
         checkNetworkConnection(requests)?.let { failure -> return failure }
+
+        localServerFollower.followOnce(sessionId)
 
         Timber.d("Fetching ${requests.size} push requests")
 

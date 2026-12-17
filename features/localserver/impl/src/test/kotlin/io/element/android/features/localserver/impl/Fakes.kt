@@ -68,3 +68,12 @@ internal class FakeLocalNetworkScanner(
 
     override fun scan(port: Int): Flow<ServerAddress> = addresses.asFlow().onStart { scannedPorts.add(port) }
 }
+
+internal class FakeServerMovedNotifier : ServerMovedNotifier {
+    var count = 0
+        private set
+
+    override fun notifyServerMoved() {
+        count++
+    }
+}

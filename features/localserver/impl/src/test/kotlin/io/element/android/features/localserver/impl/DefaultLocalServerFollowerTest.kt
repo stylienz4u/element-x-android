@@ -1,0 +1,248 @@
+/*
+ * Copyright (c) 2026 Element Creations Ltd.
+ *
+ * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+ * Please see LICENSE files in the repository root for full details.
+ */
+
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package io.element.android.features.localserver.impl
+
+import com.google.common.truth.Truth.assertThat
+import io.element.android.features.localserver.test.FakeSessionHomeserverSwitcher
+import io.element.android.features.localserver.test.FakeWifiMonitor
+import io.element.android.libraries.matrix.api.core.SessionId
+import io.element.android.libraries.permissions.test.FakeLocalNetworkPermissionAdvisor
+import io.element.android.libraries.sessionstorage.api.SessionData
+import io.element.android.libraries.sessionstorage.test.InMemorySessionStore
+import io.element.android.libraries.sessionstorage.test.aSessionData
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Test
+
+private val aUserId = SessionId("@alice:chat.internal")
+private val aServer = ServerIdentity("chat.internal", "its key")
+private val anotherServer = ServerIdentity("chat.internal", "another key")
+private val oldAddress = ServerAddress("192.168.1.5", 8008)
+private val newAddress = ServerAddress("192.168.1.9", 8008)
+
+class DefaultLocalServerFollowerTest {
+    private val probe = FakeServerIdentityProbe()
+    private val identityStore = InMemoryServerIdentityStore()
+    private val search = FakeLocalServerSearch { _, _ -> null }
+    private val notifier = FakeServerMovedNotifier()
+    private val wifiMonitor = FakeWifiMonitor()
+    private val switches = mutableListOf<Pair<SessionId, String>>()
+
+    @Test
+    fun `followOnce - the server is remembered the first time`() = runTest {
+        probe.identities[oldAddress] = aServer
+        createFollower().followOnce(aUserId)
+        assertThat(identityStore.identities).containsExactly(aUserId.value, aServer)
+        assertThat(search.durations).isEmpty()
+    }
+
+    @Test
+    fun `followOnce - a server with the accounts of another domain is not remembered`() = runTest {
+        probe.identities[oldAddress] = aServer.copy(serverName = "other.internal")
+        createFollower().followOnce(aUserId)
+        assertThat(identityStore.identities).isEmpty()
+    }
+
+    @Test
+    fun `followOnce - a server which can not prove who it is is not followed`() = runTest {
+        createFollower().followOnce(aUserId)
+        assertThat(identityStore.identities).isEmpty()
+        assertThat(search.durations).isEmpty()
+        assertThat(switches).isEmpty()
+    }
+
+    @Test
+    fun `followOnce - the server has not moved`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        probe.identities[oldAddress] = aServer
+        createFollower().followOnce(aUserId)
+        assertThat(probe.probed).containsExactly(oldAddress)
+        assertThat(search.durations).isEmpty()
+        assertThat(switches).isEmpty()
+    }
+
+    @Test
+    fun `followOnce - the server has moved`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        search.result = { identity, port -> newAddress.takeIf { identity == aServer && port == 8008 } }
+        createFollower().followOnce(aUserId)
+        assertThat(switches).containsExactly(aUserId to "http://192.168.1.9:8008/")
+        assertThat(notifier.count).isEqualTo(1)
+    }
+
+    @Test
+    fun `followOnce - another server has taken the address`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        probe.identities[oldAddress] = anotherServer
+        search.result = { _, _ -> newAddress }
+        createFollower().followOnce(aUserId)
+        assertThat(switches).containsExactly(aUserId to "http://192.168.1.9:8008/")
+        // The known server is never replaced
+        assertThat(identityStore.identities).containsExactly(aUserId.value, aServer)
+    }
+
+    @Test
+    fun `followOnce - the server only restarts`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        val follower = createFollower()
+        val job = launch { follower.followOnce(aUserId) }
+        advanceTimeBy(500)
+        probe.identities[oldAddress] = aServer
+        job.join()
+        assertThat(search.durations).isEmpty()
+    }
+
+    @Test
+    fun `followOnce - the server comes back at the same address during the search`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        search.result = { _, _ -> oldAddress }
+        createFollower().followOnce(aUserId)
+        assertThat(switches).isEmpty()
+        assertThat(notifier.count).isEqualTo(0)
+    }
+
+    @Test
+    fun `followOnce - nothing happens for the other sessions`() = runTest {
+        listOf(
+            aSession(homeserverUrl = "https://192.168.1.5:8008"),
+            aSession(homeserverUrl = "https://matrix.org"),
+            aSession(homeserverUrl = "http://8.8.8.8:8008"),
+            aSession(homeserverUrl = "http://chat.local:8008"),
+            aSession().copy(isTokenValid = false),
+        ).forEach { createFollower(it).followOnce(aUserId) }
+        createFollower().followOnce(SessionId("@unknown:chat.internal"))
+        createFollower(shouldRequestPermission = true).followOnce(aUserId)
+        assertThat(probe.probed).isEmpty()
+        assertThat(search.durations).isEmpty()
+    }
+
+    @Test
+    fun `followOnce - the app and a notification do not switch twice`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        search.result = { _, _ ->
+            delay(3_000)
+            newAddress
+        }
+        val follower = createFollower(switchDuration = 500)
+        repeat(3) { launch { follower.followOnce(aUserId) } }
+        advanceUntilIdle()
+        assertThat(switches).hasSize(1)
+        assertThat(notifier.count).isEqualTo(1)
+    }
+
+    @Test
+    fun `followOnce - a switch which has started is always finished`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        search.result = { _, _ -> newAddress }
+        val job = launch { createFollower(switchDuration = 2_000).followOnce(aUserId) }
+        advanceTimeBy(1_500)
+        assertThat(switches).isEmpty()
+        job.cancel()
+        advanceUntilIdle()
+        assertThat(switches).hasSize(1)
+    }
+
+    @Test
+    fun `followAll - checks regularly, and searches all the time when the server can not be found`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        probe.identities[oldAddress] = aServer
+        val job = launch { createFollower().followAll() }
+        runCurrent()
+        assertThat(probe.probed).hasSize(1)
+        advanceTimeBy(10_001)
+        assertThat(probe.probed).hasSize(2)
+        // Now the server is off
+        probe.identities.clear()
+        advanceTimeBy(5 * 60_000)
+        assertThat(search.durations.map { it.inWholeSeconds }).containsExactly(8L, 16L, 32L, 64L, 64L, 64L, 64L).inOrder()
+        // And on again
+        probe.identities[oldAddress] = aServer
+        advanceTimeBy(2 * 60_000)
+        probe.identities.clear()
+        search.durations.clear()
+        advanceTimeBy(15_000)
+        assertThat(search.durations.map { it.inWholeSeconds }).containsExactly(8L)
+        job.cancel()
+    }
+
+    @Test
+    fun `followAll - a server which can not prove who it is is asked less and less`() = runTest {
+        val job = launch { createFollower().followAll() }
+        advanceTimeBy(10 * 60_000)
+        // After 0, 8, 24, 56, 120 seconds, then every 64 seconds
+        assertThat(probe.probed).hasSize(12)
+        assertThat(search.durations).isEmpty()
+        job.cancel()
+    }
+
+    @Test
+    fun `followAll - only on Wi-Fi, and checks at once when it comes back`() = runTest {
+        wifiMonitor.isConnected.value = false
+        identityStore.identities[aUserId.value] = aServer
+        search.result = { _, _ -> newAddress }
+        val job = launch { createFollower().followAll() }
+        advanceTimeBy(60_000)
+        assertThat(probe.probed).isEmpty()
+        wifiMonitor.isConnected.value = true
+        advanceTimeBy(1_001)
+        assertThat(switches).hasSize(1)
+        job.cancel()
+    }
+
+    @Test
+    fun `followAll - a switch does not start the checks again`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        search.result = { _, _ ->
+            probe.identities[newAddress] = aServer
+            newAddress
+        }
+        val job = launch { createFollower().followAll() }
+        advanceTimeBy(1_001)
+        assertThat(switches).hasSize(1)
+        assertThat(probe.probed).doesNotContain(newAddress)
+        advanceTimeBy(10_000)
+        assertThat(probe.probed.last()).isEqualTo(newAddress)
+        job.cancel()
+    }
+
+    private fun aSession(homeserverUrl: String = oldAddress.url) = aSessionData(
+        sessionId = aUserId.value,
+        homeserverUrl = homeserverUrl,
+        isTokenValid = true,
+    )
+
+    private fun createFollower(
+        session: SessionData = aSession(),
+        shouldRequestPermission: Boolean = false,
+        switchDuration: Long = 0,
+    ): DefaultLocalServerFollower {
+        val sessionStore = InMemorySessionStore(listOf(session))
+        return DefaultLocalServerFollower(
+            sessionStore = sessionStore,
+            wifiMonitor = wifiMonitor,
+            serverIdentityProbe = probe,
+            serverIdentityStore = identityStore,
+            localServerSearch = search,
+            sessionHomeserverSwitcher = FakeSessionHomeserverSwitcher { sessionId, url ->
+                delay(switchDuration)
+                switches.add(sessionId to url)
+                sessionStore.getSession(sessionId.value)?.let { sessionStore.updateData(it.copy(homeserverUrl = url)) }
+            },
+            serverMovedNotifier = notifier,
+            localNetworkAddressClassifier = aClassifier,
+            localNetworkPermissionAdvisor = FakeLocalNetworkPermissionAdvisor(shouldPrompt = shouldRequestPermission),
+        )
+    }
+}

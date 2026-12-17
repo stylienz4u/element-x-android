@@ -22,6 +22,7 @@ import io.element.android.libraries.matrix.api.auth.MatrixAuthenticationService
 import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.services.analytics.api.AnalyticsService
 import io.element.android.services.analyticsproviders.api.AnalyticsUserData
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -80,6 +81,24 @@ class MatrixSessionCache(
                 null -> restore(sessionId)
                 else -> Result.success(cached)
             }
+        }
+    }
+
+    /**
+     * Close the client of [sessionId] if there is one, call [whenClosed], then create another client. Nobody else can create one meanwhile.
+     */
+    suspend fun replace(sessionId: SessionId, whenClosed: suspend () -> Unit): Result<MatrixClient> {
+        return restoreMutex.withLock {
+            val previousClient = getOrNull(sessionId)
+            remove(sessionId)
+            previousClient?.run {
+                // Nothing must start the sync again
+                sessionCoroutineScope.cancel()
+                syncService.stopSync()
+                destroy()
+            }
+            whenClosed()
+            restore(sessionId)
         }
     }
 

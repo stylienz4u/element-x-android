@@ -26,10 +26,12 @@ import io.element.android.appnav.intent.IntentResolver
 import io.element.android.appnav.intent.PermalinkSessionResolver
 import io.element.android.appnav.root.RootNavStateFlowFactory
 import io.element.android.appnav.root.RootPresenter
+import io.element.android.appnav.session.DefaultSessionHomeserverSwitcher
 import io.element.android.appnav.session.FakeSyncOrchestratorFactory
 import io.element.android.appnav.session.MatrixSessionCache
 import io.element.android.appnav.verification.IncomingVerificationRequestObserver
 import io.element.android.features.announcement.test.FakeAnnouncementService
+import io.element.android.features.localserver.test.FakeLocalServerFollower
 import io.element.android.features.login.api.LoginEntryPoint
 import io.element.android.features.login.api.LoginParams
 import io.element.android.features.login.api.accesscontrol.AccountProviderAccessControl
@@ -68,6 +70,7 @@ import io.element.android.libraries.sessionstorage.test.aSessionData
 import io.element.android.services.analytics.test.FakeAnalyticsService
 import io.element.android.services.analytics.test.watchers.FakeAnalyticsColdStartWatcher
 import io.element.android.services.apperror.test.FakeAppErrorStateService
+import io.element.android.services.appnavstate.test.FakeActiveRoomsHolder
 import io.element.android.services.appnavstate.test.FakeAppForegroundStateService
 import io.element.android.tests.testutils.lambda.lambdaError
 import io.element.android.tests.testutils.lambda.lambdaRecorder
@@ -387,6 +390,13 @@ class RootFlowNodeTest : RobolectricTest() {
                 matrixSessionCache = matrixSessionCache,
                 imageLoaderHolder = FakeImageLoaderHolder(),
                 sessionPreferencesStoreFactory = FakeSessionPreferencesStoreFactory(),
+                sessionHomeserverSwitcher = DefaultSessionHomeserverSwitcher(
+                    sessionStore = sessionStore,
+                    matrixSessionCache = matrixSessionCache,
+                    activeRoomsHolder = FakeActiveRoomsHolder(),
+                    imageLoaderHolder = FakeImageLoaderHolder(),
+                    sessionPreferencesStoreFactory = FakeSessionPreferencesStoreFactory(),
+                ),
             ),
             matrixSessionCache = matrixSessionCache,
             presenter = RootPresenter(
@@ -417,6 +427,7 @@ class RootFlowNodeTest : RobolectricTest() {
                 appForegroundStateService = FakeAppForegroundStateService(),
             ),
             appCoroutineScope = backgroundScope,
+            localServerFollower = FakeLocalServerFollower(),
             shareEntryPoint = object : ShareEntryPoint {
                 override fun createNode(
                     parentNode: Node,

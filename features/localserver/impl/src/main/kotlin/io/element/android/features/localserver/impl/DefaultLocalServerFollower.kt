@@ -1,0 +1,139 @@
+/*
+ * Copyright (c) 2026 Element Creations Ltd.
+ *
+ * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial.
+ * Please see LICENSE files in the repository root for full details.
+ */
+
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package io.element.android.features.localserver.impl
+
+import dev.zacsweers.metro.AppScope
+import dev.zacsweers.metro.ContributesBinding
+import dev.zacsweers.metro.SingleIn
+import io.element.android.features.localserver.api.LocalServerFollower
+import io.element.android.features.localserver.api.SessionHomeserverSwitcher
+import io.element.android.features.localserver.api.WifiMonitor
+import io.element.android.libraries.androidutils.network.LocalNetworkAddressClassifier
+import io.element.android.libraries.androidutils.network.LocalNetworkClassification
+import io.element.android.libraries.matrix.api.core.SessionId
+import io.element.android.libraries.permissions.api.localnetwork.LocalNetworkPermissionAdvisor
+import io.element.android.libraries.sessionstorage.api.SessionData
+import io.element.android.libraries.sessionstorage.api.SessionStore
+import io.element.android.libraries.sessionstorage.api.toUserListFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import timber.log.Timber
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+@SingleIn(AppScope::class)
+@ContributesBinding(AppScope::class)
+class DefaultLocalServerFollower(
+    private val sessionStore: SessionStore,
+    private val wifiMonitor: WifiMonitor,
+    private val serverIdentityProbe: ServerIdentityProbe,
+    private val serverIdentityStore: ServerIdentityStore,
+    private val localServerSearch: LocalServerSearch,
+    private val sessionHomeserverSwitcher: SessionHomeserverSwitcher,
+    private val serverMovedNotifier: ServerMovedNotifier,
+    private val localNetworkAddressClassifier: LocalNetworkAddressClassifier,
+    private val localNetworkPermissionAdvisor: LocalNetworkPermissionAdvisor,
+) : LocalServerFollower {
+    private enum class Result { Found, NotFound, Unknown }
+
+    // The app and a notification can both find the server
+    private val switchMutex = Mutex()
+
+    override suspend fun followAll() {
+        val userIds = sessionStore.sessionsFlow().toUserListFlow().map { it.toSet() }.distinctUntilChanged()
+        combine(wifiMonitor.isConnected(), userIds) { isConnected, ids -> if (isConnected) ids else emptySet() }
+            .distinctUntilChanged()
+            .collectLatest { ids ->
+                coroutineScope {
+                    ids.forEach { launch { followForever(SessionId(it)) } }
+                }
+            }
+    }
+
+    override suspend fun followOnce(sessionId: SessionId) {
+        follow(sessionId, FIRST_SEARCH_DURATION)
+    }
+
+    private suspend fun followForever(sessionId: SessionId) {
+        var searchDuration = FIRST_SEARCH_DURATION
+        while (true) {
+            val result = follow(sessionId, searchDuration)
+            when (result) {
+                Result.Found -> delay(CHECK_INTERVAL)
+                Result.Unknown -> delay(searchDuration)
+                // The search has waited already
+                Result.NotFound -> Unit
+            }
+            searchDuration = if (result == Result.Found) FIRST_SEARCH_DURATION else (searchDuration * 2).coerceAtMost(MAX_SEARCH_DURATION)
+        }
+    }
+
+    private suspend fun follow(sessionId: SessionId, searchDuration: Duration): Result {
+        val session = sessionStore.getSession(sessionId.value)?.takeIf { it.isTokenValid } ?: return Result.Found
+        val address = session.localAddress() ?: return Result.Found
+        val knownIdentity = serverIdentityStore.get(session) ?: return remember(sessionId, session, address)
+        if (isStillAt(address, knownIdentity)) return Result.Found
+        val newAddress = localServerSearch.find(knownIdentity, address.port, searchDuration) ?: return Result.NotFound
+        if (newAddress != address) {
+            // Never stop half way, the session would have no client
+            withContext(NonCancellable) { switch(sessionId, from = session.homeserverUrl, to = newAddress) }
+        }
+        return Result.Found
+    }
+
+    private suspend fun switch(sessionId: SessionId, from: String, to: ServerAddress) = switchMutex.withLock {
+        // Not if it was done in the meantime
+        if (sessionStore.getSession(sessionId.value)?.homeserverUrl == from) {
+            Timber.i("The server of $sessionId moved to $to")
+            sessionHomeserverSwitcher.switchHomeserverUrl(sessionId, to.url)
+            serverMovedNotifier.notifyServerMoved()
+        }
+    }
+
+    /**
+     * The first server met is trusted, like the address typed by the user was. From then on, only this one is accepted.
+     */
+    private suspend fun remember(sessionId: SessionId, session: SessionData, address: ServerAddress): Result {
+        val identity = serverIdentityProbe.probe(address)?.takeIf { it.serverName == sessionId.domainName } ?: return Result.Unknown
+        serverIdentityStore.set(session, identity)
+        Timber.i("The server of $sessionId can be followed")
+        return Result.Found
+    }
+
+    private suspend fun isStillAt(address: ServerAddress, identity: ServerIdentity): Boolean {
+        if (serverIdentityProbe.probe(address) == identity) return true
+        // It may just be starting again
+        delay(SECOND_CHECK_DELAY)
+        return serverIdentityProbe.probe(address) == identity
+    }
+
+    private suspend fun SessionData.localAddress(): ServerAddress? {
+        return ServerAddress.fromUrl(homeserverUrl)
+            ?.takeIf { localNetworkAddressClassifier.classify(it.url) == LocalNetworkClassification.LocalIp }
+            ?.takeIf { !localNetworkPermissionAdvisor.shouldRequestPermissionFor(it.url) }
+    }
+
+    private companion object {
+        val CHECK_INTERVAL = 10.seconds
+        val SECOND_CHECK_DELAY = 1.seconds
+        val FIRST_SEARCH_DURATION = 8.seconds
+        val MAX_SEARCH_DURATION = 64.seconds
+    }
+}

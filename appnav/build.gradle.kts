@@ -60,6 +60,7 @@ dependencies {
     implementation(projects.services.analytics.api)
 
     testCommonDependencies(libs)
+    testImplementation(projects.features.localserver.test)
     testImplementation(projects.features.login.test)
     testImplementation(projects.features.share.test)
     testImplementation(projects.libraries.accountselect.test)
