@@ -84,6 +84,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
@@ -323,6 +324,44 @@ class RootFlowNodeTest : RobolectricTest() {
         assertThat(rootFlowNode.backstack.activeElement).isEqualTo(RootFlowNode.NavTarget.NotLoggedInFlow(null))
     }
 
+    @Test
+    fun `the screens are closed when the client of the session is about to be replaced`() = runTest {
+        val sessionStore = InMemorySessionStore()
+        val matrixSessionCache = createMatrixSessionCache()
+        val switcher = createSwitcher(sessionStore, matrixSessionCache)
+        val rootFlowNode = createRootFlowNode(
+            loginEntryPoint = FakeLoginEntryPoint { buildContext, _ -> node(buildContext) {} },
+            sessionStore = sessionStore,
+            matrixSessionCache = matrixSessionCache,
+            sessionHomeserverSwitcher = switcher,
+        )
+        rootFlowNode.parentNodeTestHelper()
+        runCurrent()
+        assertThat(rootFlowNode.backstack.activeElement).isEqualTo(RootFlowNode.NavTarget.NotLoggedInFlow(null))
+        sessionStore.addSession(aSessionData(sessionId = "@alice:example.com", isTokenValid = false))
+        backgroundScope.launch { switcher.switchHomeserverUrl(SessionId("@alice:example.com"), "http://192.168.1.9:8008/") }
+        runCurrent()
+        assertThat(rootFlowNode.backstack.activeElement).isEqualTo(RootFlowNode.NavTarget.SplashScreen)
+        // It was told that they are closed, and does not have to wait longer
+        advanceTimeBy(501)
+        assertThat(sessionStore.getSession("@alice:example.com")?.homeserverUrl).isEqualTo("http://192.168.1.9:8008/")
+    }
+
+    private fun createMatrixSessionCache() = MatrixSessionCache(
+        authenticationService = FakeMatrixAuthenticationService(),
+        syncOrchestratorFactory = FakeSyncOrchestratorFactory(),
+        analyticsService = FakeAnalyticsService(),
+        appMigrationRunner = FakeAppMigrationRunner(),
+    )
+
+    private fun createSwitcher(sessionStore: SessionStore, matrixSessionCache: MatrixSessionCache) = DefaultSessionHomeserverSwitcher(
+        sessionStore = sessionStore,
+        matrixSessionCache = matrixSessionCache,
+        activeRoomsHolder = FakeActiveRoomsHolder(),
+        imageLoaderHolder = FakeImageLoaderHolder(),
+        sessionPreferencesStoreFactory = FakeSessionPreferencesStoreFactory(removeLambda = lambdaRecorder<SessionId, Unit> { }),
+    )
+
     private fun twoSessionsStore(setLatestSessionResult: (String) -> Unit) = InMemorySessionStore(
         initialList = listOf(
             aSessionData(sessionId = "@alice:example.com"),
@@ -351,13 +390,9 @@ class RootFlowNodeTest : RobolectricTest() {
         permalinkParser: PermalinkParser = FakePermalinkParser(),
         permalinkSessionResolver: PermalinkSessionResolver = FakePermalinkSessionResolver(),
         signedOutEntryPoint: SignedOutEntryPoint = FakeSignedOutEntryPoint { buildContext -> node(buildContext) {} },
+        matrixSessionCache: MatrixSessionCache = createMatrixSessionCache(),
+        sessionHomeserverSwitcher: DefaultSessionHomeserverSwitcher = createSwitcher(sessionStore, matrixSessionCache),
     ): RootFlowNode {
-        val matrixSessionCache = MatrixSessionCache(
-            authenticationService = FakeMatrixAuthenticationService(),
-            syncOrchestratorFactory = FakeSyncOrchestratorFactory(),
-            analyticsService = FakeAnalyticsService(),
-            appMigrationRunner = FakeAppMigrationRunner(),
-        )
         val parentNode = FakeParentNode(
             graph = FakeNodeFactoriesBindings(
                 mapOf(
@@ -390,13 +425,7 @@ class RootFlowNodeTest : RobolectricTest() {
                 matrixSessionCache = matrixSessionCache,
                 imageLoaderHolder = FakeImageLoaderHolder(),
                 sessionPreferencesStoreFactory = FakeSessionPreferencesStoreFactory(),
-                sessionHomeserverSwitcher = DefaultSessionHomeserverSwitcher(
-                    sessionStore = sessionStore,
-                    matrixSessionCache = matrixSessionCache,
-                    activeRoomsHolder = FakeActiveRoomsHolder(),
-                    imageLoaderHolder = FakeImageLoaderHolder(),
-                    sessionPreferencesStoreFactory = FakeSessionPreferencesStoreFactory(),
-                ),
+                sessionHomeserverSwitcher = sessionHomeserverSwitcher,
             ),
             matrixSessionCache = matrixSessionCache,
             presenter = RootPresenter(
@@ -428,6 +457,7 @@ class RootFlowNodeTest : RobolectricTest() {
             ),
             appCoroutineScope = backgroundScope,
             localServerFollower = FakeLocalServerFollower(),
+            sessionHomeserverSwitcher = sessionHomeserverSwitcher,
             shareEntryPoint = object : ShareEntryPoint {
                 override fun createNode(
                     parentNode: Node,

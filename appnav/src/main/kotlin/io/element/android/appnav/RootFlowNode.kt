@@ -47,6 +47,7 @@ import io.element.android.appnav.room.RoomNavigationTarget
 import io.element.android.appnav.root.RootNavStateFlowFactory
 import io.element.android.appnav.root.RootPresenter
 import io.element.android.appnav.root.RootView
+import io.element.android.appnav.session.DefaultSessionHomeserverSwitcher
 import io.element.android.appnav.session.MatrixSessionCache
 import io.element.android.appnav.verification.IncomingVerificationRequestData
 import io.element.android.appnav.verification.IncomingVerificationRequestObserver
@@ -127,6 +128,7 @@ class RootFlowNode(
     private val incomingVerificationRequestObserver: IncomingVerificationRequestObserver,
     private val shareEntryPoint: ShareEntryPoint,
     private val localServerFollower: LocalServerFollower,
+    private val sessionHomeserverSwitcher: DefaultSessionHomeserverSwitcher,
     @AppCoroutineScope private val appCoroutineScope: CoroutineScope,
 ) : BaseFlowNode<RootFlowNode.NavTarget>(
     backstack = BackStack(
@@ -168,6 +170,7 @@ class RootFlowNode(
         }
         observeIncomingVerificationRequests()
         observeRemovedSessions()
+        closeScreensOfSwitchedSession()
         followLocalServers()
         super.onBuilt()
     }
@@ -275,6 +278,20 @@ class RootFlowNode(
                     Timber.d("Session $sessionId removed, remove it from the cache")
                     matrixSessionCache.remove(sessionId)
                 }
+            }
+            .launchIn(lifecycleScope)
+    }
+
+    /**
+     * The client of the displayed session is about to be replaced. The nav state will change once it is done.
+     */
+    private fun closeScreensOfSwitchedSession() {
+        sessionHomeserverSwitcher.screensToClose
+            .onEach { screens ->
+                setRoot(NavTarget.SplashScreen)
+                // They stay until the end of their transition
+                backstack.elements.first { elements -> elements.none { it.key.navTarget is NavTarget.LoggedInFlow } }
+                screens.onClosed()
             }
             .launchIn(lifecycleScope)
     }

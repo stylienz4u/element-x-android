@@ -34,9 +34,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -108,6 +111,68 @@ class DefaultSessionHomeserverSwitcherTest {
             aSessionData(sessionId = A_SESSION_ID.value, homeserverUrl = NEW_URL, accessToken = "token", isTokenValid = true)
         )
         assertThat(sessionStore.getSession(A_SESSION_ID_2.value)?.homeserverUrl).isEqualTo(OLD_URL)
+    }
+
+    @Test
+    fun `the screens are closed before the client, so that they can still save what is being written`() = runTest {
+        matrixSessionCache.getOrRestore(A_SESSION_ID)
+        events.clear()
+        backgroundScope.launch {
+            switcher.screensToClose.collect {
+                events.add("close the screens of ${it.sessionId}")
+                delay(300)
+                events.add("screens closed")
+                it.onClosed()
+            }
+        }
+        runCurrent()
+        switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)
+        assertThat(events).containsExactly(
+            "close the screens of $A_SESSION_ID",
+            "screens closed",
+            "stop sync",
+            "destroy",
+            "restore with $NEW_URL",
+        ).inOrder()
+        // They also need a moment to save it
+        assertThat(currentTime).isEqualTo(300 + 500)
+    }
+
+    @Test
+    fun `screens which do not close do not prevent the switch`() = runTest {
+        backgroundScope.launch { switcher.screensToClose.collect { } }
+        runCurrent()
+        assertThat(switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)).isTrue()
+        assertThat(currentTime).isEqualTo(3_000)
+    }
+
+    @Test
+    fun `there is nothing to wait for without screens, or for another account`() = runTest {
+        switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)
+        backgroundScope.launch { switcher.screensToClose.collect { events.add("close") } }
+        runCurrent()
+        switcher.switchHomeserverUrl(A_SESSION_ID_2, NEW_URL)
+        assertThat(currentTime).isEqualTo(0)
+        assertThat(events).doesNotContain("close")
+    }
+
+    @Test
+    fun `the screens come back when the user signs out while they are closed`() = runTest {
+        var isShuttingDown = false
+        restoreResult = { Result.success(aClient(it) { isShuttingDown }) }
+        matrixSessionCache.getOrRestore(A_SESSION_ID)
+        backgroundScope.launch {
+            switcher.screensToClose.collect {
+                isShuttingDown = true
+                it.onClosed()
+            }
+        }
+        runCurrent()
+        switcher.displayedSessionSwitched.test {
+            assertThat(switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)).isFalse()
+            assertThat(awaitItem()).isEqualTo(A_SESSION_ID)
+        }
+        assertThat(sessionStore.getSession(A_SESSION_ID.value)?.homeserverUrl).isEqualTo(OLD_URL)
     }
 
     @Test
