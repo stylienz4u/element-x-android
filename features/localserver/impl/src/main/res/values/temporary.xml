@@ -3,4 +3,6 @@
   <string name="local_server_channel_name_android">"Chat server address"</string>
   <string name="local_server_moved_message_android">"You are connected again."</string>
   <string name="local_server_moved_title_android">"Chat server found at a new address"</string>
+  <string name="local_server_other_message_android">"If your chat server was set up again, sign out of this app and sign in again. Otherwise, check the Wi-Fi."</string>
+  <string name="local_server_other_title_android">"This is not the chat server you signed in to"</string>
 </resources>

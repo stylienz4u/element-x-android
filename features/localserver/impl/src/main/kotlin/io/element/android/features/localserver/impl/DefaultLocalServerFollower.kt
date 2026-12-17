@@ -55,7 +55,7 @@ class DefaultLocalServerFollower(
     private val localNetworkPermissionAdvisor: LocalNetworkPermissionAdvisor,
     private val systemClock: SystemClock,
 ) : LocalServerFollower {
-    private enum class Result { Found, NotFound, Unknown }
+    private enum class Result { Found, NotFound, OtherServer, Unknown }
 
     // The app and a notification can both find the server
     private val switchMutex = Mutex()
@@ -77,15 +77,31 @@ class DefaultLocalServerFollower(
 
     private suspend fun followForever(sessionId: SessionId) {
         var searchDuration = FIRST_SEARCH_DURATION
-        while (true) {
-            val result = follow(sessionId, searchDuration)
-            when (result) {
-                Result.Found -> delay(CHECK_INTERVAL)
-                Result.Unknown -> delay(searchDuration)
-                // The search has waited already
-                Result.NotFound -> Unit
+        var isOtherServerNotified = false
+        // It can still be there from before the app was closed
+        serverMovedNotifier.dismissOtherServer(sessionId)
+        try {
+            while (true) {
+                val result = follow(sessionId, searchDuration)
+                if (result == Result.Found && isOtherServerNotified) {
+                    isOtherServerNotified = false
+                    serverMovedNotifier.dismissOtherServer(sessionId)
+                }
+                when (result) {
+                    Result.Found -> delay(CHECK_INTERVAL)
+                    Result.Unknown -> delay(searchDuration)
+                    // The search has waited already
+                    Result.NotFound -> Unit
+                    Result.OtherServer -> if (!isOtherServerNotified && searchDuration >= OTHER_SERVER_SEARCH_DURATION) {
+                        isOtherServerNotified = true
+                        serverMovedNotifier.notifyOtherServer(sessionId)
+                    }
+                }
+                searchDuration = if (result == Result.Found) FIRST_SEARCH_DURATION else (searchDuration * 2).coerceAtMost(MAX_SEARCH_DURATION)
             }
-            searchDuration = if (result == Result.Found) FIRST_SEARCH_DURATION else (searchDuration * 2).coerceAtMost(MAX_SEARCH_DURATION)
+        } finally {
+            // Another Wi-Fi, or signed out
+            serverMovedNotifier.dismissOtherServer(sessionId)
         }
     }
 
@@ -102,7 +118,9 @@ class DefaultLocalServerFollower(
             identity = serverIdentityProbe.probe(address)
         }
         if (identity == knownIdentity) return Result.Found
-        val newAddress = localServerSearch.find(knownIdentity, address.port, searchDuration) ?: return Result.NotFound
+        val newAddress = localServerSearch.find(knownIdentity, address.port, searchDuration)
+            // All the local servers can have the same name, so this can be the known one after it was set up again, or somebody else's
+            ?: return if (identity?.serverName == knownIdentity.serverName) Result.OtherServer else Result.NotFound
         if (newAddress != address) {
             // Never stop half way, the session would have no client
             withContext(NonCancellable) { switch(sessionId, from = session.homeserverUrl, to = newAddress) }
@@ -146,6 +164,9 @@ class DefaultLocalServerFollower(
 
         // Each search tries all the addresses around once, which is of no use most of the time on the Wi-Fi of somebody else
         val MAX_SEARCH_DURATION = 256.seconds
+
+        // Not at once, the known server may need a moment after a change of the network
+        val OTHER_SERVER_SEARCH_DURATION = 32.seconds
         val MAX_AGE_TO_REMEMBER = 5.minutes
     }
 }

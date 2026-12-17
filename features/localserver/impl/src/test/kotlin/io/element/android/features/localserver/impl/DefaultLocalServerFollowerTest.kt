@@ -227,6 +227,7 @@ class DefaultLocalServerFollowerTest {
         probe.identities.clear()
         advanceTimeBy(15 * 60_000)
         assertThat(search.durations.map { it.inWholeSeconds }).containsExactly(8L, 16L, 32L, 64L, 128L, 256L, 256L, 256L).inOrder()
+        assertThat(notifier.otherServerCount).isEqualTo(0)
         // And on again
         probe.identities[oldAddress] = aServer
         advanceTimeBy(5 * 60_000)
@@ -247,6 +248,76 @@ class DefaultLocalServerFollowerTest {
         advanceTimeBy(24 * 3_600_000L)
         assertThat(probe.probed).hasSize(5)
         assertThat(search.durations).isEmpty()
+        job.cancel()
+    }
+
+    @Test
+    fun `followAll - tells once when another server stays at the address, until the known one is found`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        probe.identities[oldAddress] = anotherServer
+        val job = launch { createFollower().followAll() }
+        // The known one can need a moment to be found
+        advanceTimeBy(50_000)
+        assertThat(notifier.otherServerCount).isEqualTo(0)
+        advanceTimeBy(30 * 60_000)
+        assertThat(notifier.otherServerCount).isEqualTo(1)
+        assertThat(notifier.otherServerShown).containsExactly(aUserId)
+        assertThat(identityStore.identities).containsExactly(aUserId.value, aServer)
+        assertThat(switches).isEmpty()
+        search.result = { _, _ -> newAddress }
+        advanceTimeBy(5 * 60_000)
+        assertThat(switches).hasSize(1)
+        assertThat(notifier.otherServerShown).isEmpty()
+        job.cancel()
+    }
+
+    @Test
+    fun `followAll - tells again when the other server comes back`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        probe.identities[oldAddress] = anotherServer
+        val job = launch { createFollower().followAll() }
+        advanceTimeBy(30 * 60_000)
+        probe.identities[oldAddress] = aServer
+        advanceTimeBy(5 * 60_000)
+        assertThat(notifier.otherServerShown).isEmpty()
+        probe.identities[oldAddress] = anotherServer
+        advanceTimeBy(30 * 60_000)
+        assertThat(notifier.otherServerCount).isEqualTo(2)
+        assertThat(notifier.otherServerShown).containsExactly(aUserId)
+        job.cancel()
+    }
+
+    @Test
+    fun `followAll - the other server does not matter any more on another Wi-Fi or after signing out`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        probe.identities[oldAddress] = anotherServer
+        val sessionStore = InMemorySessionStore(initialList = listOf(aSession()))
+        // From before the app was closed
+        notifier.notifyOtherServer(aUserId)
+        val job = launch { createFollower(sessionStore = sessionStore).followAll() }
+        runCurrent()
+        assertThat(notifier.otherServerShown).isEmpty()
+        advanceTimeBy(30 * 60_000)
+        assertThat(notifier.otherServerShown).containsExactly(aUserId)
+        wifiMonitor.isConnected.value = false
+        runCurrent()
+        assertThat(notifier.otherServerShown).isEmpty()
+        wifiMonitor.isConnected.value = true
+        advanceTimeBy(30 * 60_000)
+        assertThat(notifier.otherServerShown).containsExactly(aUserId)
+        sessionStore.removeSession(aUserId.value)
+        runCurrent()
+        assertThat(notifier.otherServerShown).isEmpty()
+        job.cancel()
+    }
+
+    @Test
+    fun `followAll - does not tell about the server of somebody else`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        probe.identities[oldAddress] = anotherServer.copy(serverName = "other.internal")
+        val job = launch { createFollower().followAll() }
+        advanceTimeBy(30 * 60_000)
+        assertThat(notifier.otherServerCount).isEqualTo(0)
         job.cancel()
     }
 

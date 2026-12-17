@@ -10,6 +10,7 @@ package io.element.android.features.localserver.impl
 import io.element.android.libraries.androidutils.network.DefaultLocalNetworkAddressClassifier
 import io.element.android.libraries.androidutils.network.DnsResolver
 import io.element.android.libraries.core.coroutine.CoroutineDispatchers
+import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.libraries.sessionstorage.api.SessionData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -73,7 +74,21 @@ internal class FakeServerMovedNotifier : ServerMovedNotifier {
     var count = 0
         private set
 
+    var otherServerCount = 0
+        private set
+
     override fun notifyServerMoved() {
         count++
+    }
+
+    val otherServerShown = mutableSetOf<SessionId>()
+
+    override fun notifyOtherServer(sessionId: SessionId) {
+        otherServerCount++
+        otherServerShown.add(sessionId)
+    }
+
+    override fun dismissOtherServer(sessionId: SessionId) {
+        otherServerShown.remove(sessionId)
     }
 }
