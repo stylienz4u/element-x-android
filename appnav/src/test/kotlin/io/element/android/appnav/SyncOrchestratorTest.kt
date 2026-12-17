@@ -474,6 +474,34 @@ class SyncOrchestratorTest {
     }
 
     @Test
+    fun `when the sync service dies too quickly after each restart to be noticed, it is still restarted again`() = runTest {
+        // The state stays Error here: with a homeserver on the local network, it is only something else for some milliseconds
+        val startSyncRecorder = lambdaRecorder<Result<Unit>> { Result.success(Unit) }
+        val syncService = FakeSyncService(initialSyncState = SyncState.Error).apply {
+            startSyncLambda = startSyncRecorder
+        }
+        val syncOrchestrator = createSyncOrchestrator(
+            matrixClient = FakeMatrixClient(syncService = syncService),
+            networkMonitor = FakeNetworkMonitor(initialStatus = NetworkStatus.Connected),
+            appForegroundStateService = FakeAppForegroundStateService(initialForegroundValue = true),
+        )
+
+        // We start observing
+        syncOrchestrator.observeStates()
+
+        // It is restarted after 1, 2, 4, 8, 16, 32 and 32 seconds
+        advanceTimeBy(FIRST_RESTART_DELAY * (1 + 2 + 4) + 1.seconds)
+        startSyncRecorder.assertions().isCalledExactly(3)
+        advanceTimeBy(FIRST_RESTART_DELAY * (8 + 16 + 32 + 32))
+        startSyncRecorder.assertions().isCalledExactly(7)
+
+        // And not anymore once it works
+        syncService.emitSyncState(SyncState.Running)
+        advanceTimeBy(FIRST_RESTART_DELAY * 100)
+        startSyncRecorder.assertions().isCalledExactly(7)
+    }
+
+    @Test
     fun `when the sync service recovers, the delay between the restarts is reset`() = runTest {
         val startSyncRecorder = lambdaRecorder<Result<Unit>> { Result.success(Unit) }
         val syncService = FakeSyncService(initialSyncState = SyncState.Error).apply {

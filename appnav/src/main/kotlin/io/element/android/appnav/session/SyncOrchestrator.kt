@@ -24,6 +24,7 @@ import io.element.android.services.analyticsproviders.api.AnalyticsUserData
 import io.element.android.services.appnavstate.api.AppForegroundStateService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -34,7 +35,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -67,8 +67,11 @@ class SyncOrchestrator(
     /**
      * Number of consecutive attempts at restarting a sync service which stopped on its own.
      * Reset once the sync service has been running for [RESTART_BACKOFF_RESET_DELAY].
+     *
+     * It is observed, so that the state is looked at again after each restart. The sync service can be dead again after some milliseconds,
+     * in which case its state does not seem to have changed.
      */
-    private val restartAttempt = AtomicInteger(0)
+    private val restartAttempt = MutableStateFlow(0)
 
     /**
      * Starting observing the app state and network state to start/stop the sync service.
@@ -108,7 +111,7 @@ class SyncOrchestrator(
             .debounce(RESTART_BACKOFF_RESET_DELAY)
             .onEach { syncState ->
                 if (syncState == SyncState.Running) {
-                    restartAttempt.set(0)
+                    restartAttempt.value = 0
                 }
             }
             .launchIn(this)
@@ -125,7 +128,8 @@ class SyncOrchestrator(
             syncService.syncState.debounce(100.milliseconds),
             networkMonitor.connectivity,
             isAppActiveFlow,
-        ) { syncState, networkState, isAppActive ->
+            restartAttempt,
+        ) { syncState, networkState, isAppActive, restartAttempt ->
             if (matrixClient.isShuttingDown) {
                 Timber.tag(tag).d("Matrix client is shutting down, no need to start the sync service again")
                 return@combine SyncStateAction.NoOp
@@ -142,7 +146,7 @@ class SyncOrchestrator(
                 // The sync service has given up, for instance because the homeserver has expired our sliding sync
                 // session and answered 400 M_UNKNOWN_POS. Nothing else will ever restart it, so do it from here,
                 // else the application is stuck until its data is cleared.
-                SyncStateAction.RestartSync
+                SyncStateAction.RestartSync(restartAttempt)
             } else {
                 SyncStateAction.NoOp
             }
@@ -154,7 +158,7 @@ class SyncOrchestrator(
                     SyncStateAction.StopSync -> 3.seconds
                     // Back off before restarting a dead sync service, to avoid hammering a failing homeserver.
                     // A state change in the meantime cancels the pending restart.
-                    SyncStateAction.RestartSync -> restartDelay(restartAttempt.get())
+                    is SyncStateAction.RestartSync -> restartDelay(action.previousAttempts)
                     SyncStateAction.StartSync,
                     SyncStateAction.NoOp -> 0.seconds
                 }
@@ -167,10 +171,11 @@ class SyncOrchestrator(
                     SyncStateAction.StartSync -> {
                         syncService.startSync()
                     }
-                    SyncStateAction.RestartSync -> {
-                        val attempt = restartAttempt.incrementAndGet()
+                    is SyncStateAction.RestartSync -> {
+                        val attempt = action.previousAttempts + 1
                         Timber.tag(tag).w("sync service is dead, restarting it (attempt $attempt)")
                         syncService.startSync()
+                        restartAttempt.value = attempt
                     }
                     SyncStateAction.StopSync -> {
                         syncService.stopSync()
@@ -207,9 +212,9 @@ private fun restartDelay(attempt: Int): Duration {
     return RESTART_BACKOFF_DELAYS[attempt.coerceIn(0, RESTART_BACKOFF_DELAYS.lastIndex)]
 }
 
-private enum class SyncStateAction {
-    StartSync,
-    RestartSync,
-    StopSync,
-    NoOp,
+private sealed interface SyncStateAction {
+    data object StartSync : SyncStateAction
+    data class RestartSync(val previousAttempts: Int) : SyncStateAction
+    data object StopSync : SyncStateAction
+    data object NoOp : SyncStateAction
 }
