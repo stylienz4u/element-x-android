@@ -7,7 +7,7 @@
 
 @file:OptIn(FlowPreview::class)
 
-package io.element.android.features.login.impl.localserver
+package io.element.android.features.localserver.impl
 
 import android.content.Context
 import android.net.ConnectivityManager
@@ -16,6 +16,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
+import io.element.android.features.localserver.api.WifiMonitor
 import io.element.android.libraries.di.annotations.ApplicationContext
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.awaitClose
@@ -23,13 +24,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-
-interface WifiMonitor {
-    /**
-     * Whether the device is on a Wi-Fi or wired network, with or without internet access.
-     */
-    fun isConnected(): Flow<Boolean>
-}
 
 @ContributesBinding(AppScope::class)
 class DefaultWifiMonitor(

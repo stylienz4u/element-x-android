@@ -12,6 +12,11 @@ package io.element.android.features.login.impl.localserver
 import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
+import io.element.android.features.localserver.api.LocalService
+import io.element.android.features.localserver.api.LocalServiceBrowser
+import io.element.android.features.localserver.api.WifiMonitor
+import io.element.android.features.localserver.test.FakeLocalServiceBrowser
+import io.element.android.features.localserver.test.FakeWifiMonitor
 import io.element.android.libraries.androidutils.network.DefaultLocalNetworkAddressClassifier
 import io.element.android.libraries.androidutils.network.DnsResolver
 import kotlinx.coroutines.ExperimentalCoroutinesApi

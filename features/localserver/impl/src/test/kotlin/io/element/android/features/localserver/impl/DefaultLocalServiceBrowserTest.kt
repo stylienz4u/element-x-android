@@ -8,13 +8,14 @@
 @file:OptIn(ExperimentalCoroutinesApi::class)
 @file:Suppress("DEPRECATION")
 
-package io.element.android.features.login.impl.localserver
+package io.element.android.features.localserver.impl
 
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import app.cash.turbine.test
 import com.google.common.truth.Truth.assertThat
+import io.element.android.features.localserver.api.LocalService
 import io.element.android.services.toolbox.test.sdk.FakeBuildVersionSdkIntProvider
 import io.element.android.tests.testutils.robolectric.RobolectricTest
 import io.mockk.CapturingSlot

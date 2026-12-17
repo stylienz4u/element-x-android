@@ -11,6 +11,9 @@ package io.element.android.features.login.impl.localserver
 
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
+import io.element.android.features.localserver.api.LocalService
+import io.element.android.features.localserver.api.LocalServiceBrowser
+import io.element.android.features.localserver.api.WifiMonitor
 import io.element.android.libraries.androidutils.network.LocalNetworkAddressClassifier
 import io.element.android.libraries.androidutils.network.LocalNetworkClassification
 import kotlinx.coroutines.ExperimentalCoroutinesApi

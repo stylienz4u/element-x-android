@@ -5,7 +5,7 @@
  * Please see LICENSE files in the repository root for full details.
  */
 
-package io.element.android.features.login.impl.localserver
+package io.element.android.features.localserver.impl
 
 import android.content.Context
 import android.net.ConnectivityManager

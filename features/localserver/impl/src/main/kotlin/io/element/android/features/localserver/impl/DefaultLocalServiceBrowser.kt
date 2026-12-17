@@ -5,7 +5,7 @@
  * Please see LICENSE files in the repository root for full details.
  */
 
-package io.element.android.features.login.impl.localserver
+package io.element.android.features.localserver.impl
 
 import android.content.Context
 import android.net.nsd.NsdManager
@@ -14,6 +14,8 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import dev.zacsweers.metro.AppScope
 import dev.zacsweers.metro.ContributesBinding
+import io.element.android.features.localserver.api.LocalService
+import io.element.android.features.localserver.api.LocalServiceBrowser
 import io.element.android.libraries.di.annotations.ApplicationContext
 import io.element.android.services.toolbox.api.sdk.BuildVersionSdkIntProvider
 import kotlinx.coroutines.Job
@@ -32,23 +34,6 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.seconds
-
-/**
- * A service announced on the local network. All of it is chosen by the announcer, so none of it can be trusted.
- */
-data class LocalService(
-    val name: String,
-    val host: String,
-    val port: Int,
-)
-
-interface LocalServiceBrowser {
-    /**
-     * The services of type [serviceType] (for instance `_http._tcp`) which are currently announced, using DNS-SD.
-     * Browsing uses the network until the flow is cancelled.
-     */
-    fun browse(serviceType: String): Flow<List<LocalService>>
-}
 
 @ContributesBinding(AppScope::class)
 class DefaultLocalServiceBrowser(

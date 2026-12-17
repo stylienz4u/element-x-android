@@ -8,25 +8,7 @@
 package io.element.android.features.login.impl.localserver
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.time.Duration
-
-class FakeWifiMonitor(
-    val isConnected: MutableStateFlow<Boolean> = MutableStateFlow(true),
-) : WifiMonitor {
-    override fun isConnected(): Flow<Boolean> = isConnected
-}
-
-class FakeLocalServiceBrowser(
-    val services: MutableStateFlow<List<LocalService>> = MutableStateFlow(emptyList()),
-) : LocalServiceBrowser {
-    val browsedTypes = mutableListOf<String>()
-
-    override fun browse(serviceType: String): Flow<List<LocalService>> {
-        browsedTypes.add(serviceType)
-        return services
-    }
-}
 
 class FakeMatrixServerProbe(
     var result: (host: String, port: Int) -> Duration?,
