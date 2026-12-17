@@ -111,8 +111,22 @@ class DefaultSessionHomeserverSwitcherTest {
     }
 
     @Test
+    fun `a session which is being signed out is left alone`() = runTest {
+        restoreResult = { Result.success(aClient(it) { true }) }
+        val client = matrixSessionCache.getOrRestore(A_SESSION_ID).getOrThrow()
+        events.clear()
+        switcher.displayedSessionSwitched.test {
+            assertThat(switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)).isFalse()
+            expectNoEvents()
+        }
+        assertThat(events).isEmpty()
+        assertThat(matrixSessionCache.getOrNull(A_SESSION_ID)).isSameInstanceAs(client)
+        assertThat(sessionStore.getSession(A_SESSION_ID.value)?.homeserverUrl).isEqualTo(OLD_URL)
+    }
+
+    @Test
     fun `it works when the app was closed`() = runTest {
-        switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)
+        assertThat(switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)).isTrue()
         assertThat(events).containsExactly("restore with $NEW_URL")
         assertThat(matrixSessionCache.getOrNull(A_SESSION_ID)).isNotNull()
     }
@@ -153,11 +167,11 @@ class DefaultSessionHomeserverSwitcherTest {
     @Test
     fun `a session which was just removed is not created again`() = runTest {
         sessionStore.removeSession(A_SESSION_ID.value)
-        switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)
+        assertThat(switcher.switchHomeserverUrl(A_SESSION_ID, NEW_URL)).isFalse()
         assertThat(sessionStore.getSession(A_SESSION_ID.value)).isNull()
     }
 
-    private fun aClient(sessionId: SessionId) = FakeMatrixClient(
+    private fun aClient(sessionId: SessionId, isShuttingDown: () -> Boolean = { false }) = FakeMatrixClient(
         sessionId = sessionId,
         sessionCoroutineScope = CoroutineScope(Job()),
         userIdServerNameLambda = { "server" },
@@ -168,5 +182,6 @@ class DefaultSessionHomeserverSwitcherTest {
             }
         },
         destroyLambda = { events.add("destroy") },
+        isShuttingDownResult = isShuttingDown,
     )
 }

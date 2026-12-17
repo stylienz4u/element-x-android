@@ -86,10 +86,12 @@ class MatrixSessionCache(
 
     /**
      * Close the client of [sessionId] if there is one, call [whenClosed], then create another client. Nobody else can create one meanwhile.
+     * @return null if nothing was done, because the session is being signed out: another client would use files which are about to be deleted.
      */
-    suspend fun replace(sessionId: SessionId, whenClosed: suspend () -> Unit): Result<MatrixClient> {
+    suspend fun replace(sessionId: SessionId, whenClosed: suspend () -> Unit): Result<MatrixClient>? {
         return restoreMutex.withLock {
             val previousClient = getOrNull(sessionId)
+            if (previousClient?.isShuttingDown == true) return@withLock null
             remove(sessionId)
             previousClient?.run {
                 // Nothing must start the sync again

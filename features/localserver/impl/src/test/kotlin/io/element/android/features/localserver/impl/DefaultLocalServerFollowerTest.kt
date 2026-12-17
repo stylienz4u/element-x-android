@@ -15,6 +15,7 @@ import io.element.android.features.localserver.test.FakeWifiMonitor
 import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.libraries.permissions.test.FakeLocalNetworkPermissionAdvisor
 import io.element.android.libraries.sessionstorage.api.SessionData
+import io.element.android.libraries.sessionstorage.api.SessionStore
 import io.element.android.libraries.sessionstorage.test.InMemorySessionStore
 import io.element.android.libraries.sessionstorage.test.aSessionData
 import io.element.android.services.toolbox.test.systemclock.FakeSystemClock
@@ -82,6 +83,27 @@ class DefaultLocalServerFollowerTest {
         search.result = { _, _ -> newAddress }
         createFollower().followOnce(aUserId)
         assertThat(switches).hasSize(1)
+    }
+
+    @Test
+    fun `followOnce - a session which is signed out during the search is left alone`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        val sessionStore = InMemorySessionStore(listOf(aSession()))
+        search.result = { _, _ ->
+            sessionStore.updateData(aSession().copy(isTokenValid = false))
+            newAddress
+        }
+        createFollower(sessionStore = sessionStore).followOnce(aUserId)
+        assertThat(switches).isEmpty()
+        assertThat(notifier.count).isEqualTo(0)
+    }
+
+    @Test
+    fun `followOnce - says nothing when the switch was refused`() = runTest {
+        identityStore.identities[aUserId.value] = aServer
+        search.result = { _, _ -> newAddress }
+        createFollower(canSwitch = false).followOnce(aUserId)
+        assertThat(notifier.count).isEqualTo(0)
     }
 
     @Test
@@ -259,8 +281,9 @@ class DefaultLocalServerFollowerTest {
         session: SessionData = aSession(),
         shouldRequestPermission: Boolean = false,
         switchDuration: Long = 0,
+        canSwitch: Boolean = true,
+        sessionStore: SessionStore = InMemorySessionStore(listOf(session)),
     ): DefaultLocalServerFollower {
-        val sessionStore = InMemorySessionStore(listOf(session))
         return DefaultLocalServerFollower(
             sessionStore = sessionStore,
             wifiMonitor = wifiMonitor,
@@ -271,6 +294,7 @@ class DefaultLocalServerFollowerTest {
                 delay(switchDuration)
                 switches.add(sessionId to url)
                 sessionStore.getSession(sessionId.value)?.let { sessionStore.updateData(it.copy(homeserverUrl = url)) }
+                canSwitch
             },
             serverMovedNotifier = notifier,
             systemClock = clock,

@@ -102,11 +102,12 @@ class DefaultLocalServerFollower(
     }
 
     private suspend fun switch(sessionId: SessionId, from: String, to: ServerAddress) = switchMutex.withLock {
-        // Not if it was done in the meantime
-        if (sessionStore.getSession(sessionId.value)?.homeserverUrl == from) {
+        // Not if it was done in the meantime, or if the session has ended
+        if (sessionStore.getSession(sessionId.value)?.takeIf { it.isTokenValid }?.homeserverUrl == from) {
             Timber.i("The server of $sessionId moved to $to")
-            sessionHomeserverSwitcher.switchHomeserverUrl(sessionId, to.url)
-            serverMovedNotifier.notifyServerMoved()
+            if (sessionHomeserverSwitcher.switchHomeserverUrl(sessionId, to.url)) {
+                serverMovedNotifier.notifyServerMoved()
+            }
         }
     }
 

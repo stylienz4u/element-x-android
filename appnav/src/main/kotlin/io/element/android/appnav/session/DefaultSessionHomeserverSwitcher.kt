@@ -41,18 +41,20 @@ class DefaultSessionHomeserverSwitcher(
      */
     val displayedSessionSwitched: SharedFlow<SessionId> = _displayedSessionSwitched.asSharedFlow()
 
-    override suspend fun switchHomeserverUrl(sessionId: SessionId, homeserverUrl: String) {
-        matrixSessionCache.replace(sessionId) {
+    override suspend fun switchHomeserverUrl(sessionId: SessionId, homeserverUrl: String): Boolean {
+        val result = matrixSessionCache.replace(sessionId) {
             // The client is closed, so it can not write the previous url again
             activeRoomsHolder.clear(sessionId)
             imageLoaderHolder.remove(sessionId)
             sessionPreferencesStoreFactory.remove(sessionId)
             sessionStore.getSession(sessionId.value)?.let { sessionStore.updateData(it.copy(homeserverUrl = homeserverUrl)) }
-        }.onFailure {
+        } ?: return false
+        result.onFailure {
             Timber.e(it, "Unable to restore $sessionId with another homeserver url")
         }
         if (sessionStore.getLatestSession()?.userId == sessionId.value) {
             _displayedSessionSwitched.emit(sessionId)
         }
+        return sessionStore.getSession(sessionId.value)?.homeserverUrl == homeserverUrl
     }
 }

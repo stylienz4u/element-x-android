@@ -13,6 +13,7 @@ interface SessionHomeserverSwitcher {
     /**
      * Use [homeserverUrl] for an existing session, which stays signed in. The access token is sent to this url, so make sure that it is the
      * same homeserver.
+     * @return false if the session is being signed out, or does not exist any more.
      */
-    suspend fun switchHomeserverUrl(sessionId: SessionId, homeserverUrl: String)
+    suspend fun switchHomeserverUrl(sessionId: SessionId, homeserverUrl: String): Boolean
 }

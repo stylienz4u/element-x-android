@@ -12,7 +12,7 @@ import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.tests.testutils.lambda.lambdaError
 
 class FakeSessionHomeserverSwitcher(
-    private val switchHomeserverUrlLambda: suspend (SessionId, String) -> Unit = { _, _ -> lambdaError() },
+    private val switchHomeserverUrlLambda: suspend (SessionId, String) -> Boolean = { _, _ -> lambdaError() },
 ) : SessionHomeserverSwitcher {
     override suspend fun switchHomeserverUrl(sessionId: SessionId, homeserverUrl: String) = switchHomeserverUrlLambda(sessionId, homeserverUrl)
 }
