@@ -25,6 +25,9 @@ import kotlin.io.encoding.Base64
  * Remembers which server each session was created with. Signing in again starts from scratch, since it creates another device.
  */
 interface ServerIdentityStore {
+    /**
+     * @return the server of [session], if its certificate is known too.
+     */
     suspend fun get(session: SessionData): ServerIdentity?
 
     /**
@@ -56,6 +59,9 @@ class DefaultServerIdentityStore(
 
     override suspend fun get(session: SessionData): ServerIdentity? {
         val prefs = store.data.first()
+        // The app has remembered servers without a certificate before it encrypted the connection. Such a session must never follow its server
+        // to https: with no certificate of its own to trust, any official one would do.
+        prefs[session.key("certificate")] ?: return null
         return ServerIdentity(
             serverName = prefs[session.key("serverName")] ?: return null,
             publicKey = prefs[session.key("publicKey")] ?: return null,
