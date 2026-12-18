@@ -73,6 +73,46 @@ class ChangeServerPresenterTest {
     }
 
     @Test
+    fun `present - an address entered with http is remembered without it when the homeserver is reached encrypted`() = runTest {
+        // The http scheme is shown to the user as a sign that nothing is encrypted, which would be wrong here
+        assertThat(rememberedAccountProvider(entered = "http://192.168.1.5:8008", reachedAt = "https://192.168.1.5:8008/").friendlyServerName())
+            .isEqualTo("192.168.1.5:8008")
+    }
+
+    @Test
+    fun `present - an address entered with http keeps it when the homeserver is not reached encrypted`() = runTest {
+        listOf("http://192.168.1.5:8008/", "https://192.168.1.9:8008/", "https://192.168.1.5:8009/", "https://other.org/").forEach { reachedAt ->
+            assertThat(rememberedAccountProvider(entered = "http://192.168.1.5:8008", reachedAt = reachedAt))
+                .isEqualTo(AccountProvider.Generic("http://192.168.1.5:8008"))
+        }
+    }
+
+    @Test
+    fun `present - a server name is remembered as it was entered`() = runTest {
+        assertThat(rememberedAccountProvider(entered = "matrix.org", reachedAt = "https://matrix-client.matrix.org/"))
+            .isEqualTo(AccountProvider.Generic("matrix.org"))
+    }
+
+    private suspend fun rememberedAccountProvider(entered: String, reachedAt: String): AccountProvider {
+        val accountProviderDataSource = anAccountProviderDataSource()
+        createPresenter(
+            authenticationService = FakeMatrixAuthenticationService(
+                setHomeserverResult = { Result.success(aMatrixHomeServerDetails(url = reachedAt, supportsPasswordLogin = true)) },
+            ),
+            accountProviderDataSource = accountProviderDataSource,
+            enterpriseService = FakeEnterpriseService(
+                isAllowedToConnectToAccountProviderResult = { true },
+                isElementProEnforcedResult = { false },
+            ),
+        ).test {
+            awaitItem().eventSink.invoke(ChangeServerEvent.ChangeServer(AccountProvider.Generic(entered)))
+            skipItems(1)
+            assertThat(awaitItem().changeServerAction).isInstanceOf(AsyncData.Success::class.java)
+        }
+        return accountProviderDataSource.flow.value
+    }
+
+    @Test
     fun `present - change server error`() = runTest {
         val authenticationService = FakeMatrixAuthenticationService(
             setHomeserverResult = {

@@ -69,9 +69,23 @@ class ChangeServerPresenter(
                 throw ChangeServerError.UnsupportedServer
             }
             // Homeserver is valid, remember user choice
-            accountProviderDataSource.setAccountProvider(data)
+            accountProviderDataSource.setAccountProvider(data.asReached(details))
             // Return the resolved details so the caller can sign in without configuring the homeserver again.
             details
         }.runCatchingUpdatingState(changeServerAction, errorTransform = ChangeServerError::from)
     }
 }
+
+/**
+ * The http scheme of an account provider is shown to the user, as a sign that nothing is encrypted. A homeserver of a local network can be
+ * reached encrypted although its address was entered with http, see `LocalHomeserverTrust`: the sign would then be wrong.
+ */
+private fun AccountProvider.asReached(details: MatrixHomeServerDetails): AccountProvider {
+    val address = serverNameOrBaseUrl().takeIf { this is AccountProvider.Generic && it.startsWith(CLEAR_TEXT_SCHEME) }
+        ?.removePrefix(CLEAR_TEXT_SCHEME)
+        ?: return this
+    val encryptedUrl = "https://$address"
+    return if (details.url.removeSuffix("/") == encryptedUrl) AccountProvider.Generic(encryptedUrl) else this
+}
+
+private const val CLEAR_TEXT_SCHEME = "http://"
