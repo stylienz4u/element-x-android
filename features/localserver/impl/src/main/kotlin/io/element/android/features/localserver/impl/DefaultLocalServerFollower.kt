@@ -22,7 +22,6 @@ import io.element.android.libraries.permissions.api.localnetwork.LocalNetworkPer
 import io.element.android.libraries.sessionstorage.api.SessionData
 import io.element.android.libraries.sessionstorage.api.SessionStore
 import io.element.android.libraries.sessionstorage.api.toUserListFlow
-import io.element.android.services.toolbox.api.systemclock.SystemClock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -38,7 +37,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 @SingleIn(AppScope::class)
@@ -53,9 +51,8 @@ class DefaultLocalServerFollower(
     private val serverMovedNotifier: ServerMovedNotifier,
     private val localNetworkAddressClassifier: LocalNetworkAddressClassifier,
     private val localNetworkPermissionAdvisor: LocalNetworkPermissionAdvisor,
-    private val systemClock: SystemClock,
 ) : LocalServerFollower {
-    private enum class Result { Found, NotFound, OtherServer, Unknown }
+    private enum class Result { Found, NotFound, OtherServer }
 
     // The app and a notification can both find the server
     private val switchMutex = Mutex()
@@ -89,7 +86,6 @@ class DefaultLocalServerFollower(
                 }
                 when (result) {
                     Result.Found -> delay(CHECK_INTERVAL)
-                    Result.Unknown -> delay(searchDuration)
                     // The search has waited already
                     Result.NotFound -> Unit
                     Result.OtherServer -> if (!isOtherServerNotified && searchDuration >= OTHER_SERVER_SEARCH_DURATION) {
@@ -108,7 +104,9 @@ class DefaultLocalServerFollower(
     private suspend fun follow(sessionId: SessionId, searchDuration: Duration): Result {
         val session = sessionStore.getSession(sessionId.value)?.takeIf { it.isTokenValid } ?: return Result.Found
         val address = session.localAddress() ?: return Result.Found
-        val knownIdentity = serverIdentityStore.get(session) ?: return remember(sessionId, session, address)
+        // Only a server which proved who it is when the user signed in can be found again, see [DefaultLocalHomeserverTrust]. Never learn it
+        // later: on another Wi-Fi, somebody else can have the address of the server and answer the question.
+        val knownIdentity = serverIdentityStore.get(session) ?: return Result.Found
         var identity = serverIdentityProbe.probe(address)?.identity
         if (identity != knownIdentity) {
             // Without it, no local server can be reached
@@ -138,19 +136,6 @@ class DefaultLocalServerFollower(
         }
     }
 
-    /**
-     * The server met right after signing in is trusted, like the address typed by the user was. From then on, only this one is accepted.
-     * Never later: most homeservers do not know this question, and on another Wi-Fi, somebody else can have their address and answer it.
-     */
-    private suspend fun remember(sessionId: SessionId, session: SessionData, address: ServerAddress): Result {
-        val sessionAge = session.loginTimestamp?.let { systemClock.epochMillis() - it.time }
-        if (sessionAge == null || sessionAge !in 0..MAX_AGE_TO_REMEMBER.inWholeMilliseconds) return Result.Found
-        val proof = serverIdentityProbe.probe(address)?.takeIf { it.identity.serverName == sessionId.domainName } ?: return Result.Unknown
-        serverIdentityStore.set(session, proof)
-        Timber.i("The server of $sessionId can be followed")
-        return Result.Found
-    }
-
     private suspend fun SessionData.localAddress(): ServerAddress? {
         return ServerAddress.fromUrl(homeserverUrl)
             ?.takeIf { localNetworkAddressClassifier.classify(it.url) == LocalNetworkClassification.LocalIp }
@@ -167,6 +152,5 @@ class DefaultLocalServerFollower(
 
         // Not at once, the known server may need a moment after a change of the network
         val OTHER_SERVER_SEARCH_DURATION = 32.seconds
-        val MAX_AGE_TO_REMEMBER = 5.minutes
     }
 }
