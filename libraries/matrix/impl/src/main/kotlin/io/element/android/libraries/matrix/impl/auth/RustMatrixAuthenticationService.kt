@@ -34,6 +34,8 @@ import io.element.android.libraries.matrix.api.core.UserId
 import io.element.android.libraries.matrix.api.network.HttpClient
 import io.element.android.libraries.matrix.api.paths.SessionPaths
 import io.element.android.libraries.matrix.api.paths.UnusedSessionPathsCleaner
+import io.element.android.libraries.matrix.api.server.LocalHomeserverTrust
+import io.element.android.libraries.matrix.api.server.TrustedHomeserver
 import io.element.android.libraries.matrix.api.verification.SessionVerifiedStatus
 import io.element.android.libraries.matrix.impl.ClientBuilderSlidingSync
 import io.element.android.libraries.matrix.impl.NoOpClientSessionDelegate
@@ -79,6 +81,7 @@ class RustMatrixAuthenticationService(
     private val clientEnterpriseHook: ClientEnterpriseHook,
     private val unusedSessionPathsCleaner: UnusedSessionPathsCleaner,
     private val httpClientFactory: HttpClient.Factory,
+    private val localHomeserverTrust: LocalHomeserverTrust,
 ) : MatrixAuthenticationService {
     // Any existing Element Classic session that we want to try to import secrets from during login.
     private var elementClassicSession: ElementClassicSession? = null
@@ -92,6 +95,9 @@ class RustMatrixAuthenticationService(
     private var sessionPaths: SessionPaths? = null
     private var currentClient: Client? = null
     private var pendingOAuthAuthorizationData: OAuthAuthorizationData? = null
+
+    // Who the homeserver of the current client has proven to be, if it has a certificate of its own
+    private var pendingTrustedHomeserver: TrustedHomeserver? = null
 
     private val newMatrixClientObservers = mutableListOf<(MatrixClient) -> Unit>()
     override fun listenToNewMatrixClients(lambda: (MatrixClient) -> Unit) {
@@ -117,6 +123,7 @@ class RustMatrixAuthenticationService(
     private fun discardPendingSession() {
         pendingOAuthAuthorizationData?.close()
         pendingOAuthAuthorizationData = null
+        pendingTrustedHomeserver = null
         clear()
         sessionPaths?.let { sessionPathsFactory.delete(it) }
         sessionPaths = null
@@ -159,11 +166,14 @@ class RustMatrixAuthenticationService(
             // We handle the cancellation here manually, to also discard the pending session, so we suppress the warning
             @Suppress("RunCatchingNotAllowed", "SuspendFunSwallowedCancellation")
             runCatching {
-                val client = makeClient(sessionPaths = emptySessionPath) {
-                    serverNameOrHomeserverUrl(homeserver)
+                // A homeserver of the local network which proves who it is is only reached encrypted, and only with its own certificate
+                val trustedHomeserver = localHomeserverTrust.discover(homeserver)
+                val client = makeClient(sessionPaths = emptySessionPath, rootCertificate = trustedHomeserver?.rootCertificate) {
+                    serverNameOrHomeserverUrl(trustedHomeserver?.url ?: homeserver)
                 }
 
                 currentClient = client
+                pendingTrustedHomeserver = trustedHomeserver
 
                 client.homeserverLoginDetails().map()
             }.onFailure { throwable ->
@@ -421,6 +431,10 @@ class RustMatrixAuthenticationService(
         // The login client does not set up the backup and the cross-signing, the final client will do it.
         clear()
 
+        // The client of the session needs it to reach the homeserver
+        pendingTrustedHomeserver?.let { localHomeserverTrust.remember(sessionData, it) }
+        pendingTrustedHomeserver = null
+
         val matrixClient = restoreSession(sessionData)
         // Any throwable, including CancellationException, is rethrown after the client is destroyed, so we suppress the warning
         @Suppress("SuspendFunSwallowedCancellation")
@@ -453,6 +467,7 @@ class RustMatrixAuthenticationService(
 
     private suspend fun makeClient(
         sessionPaths: SessionPaths,
+        rootCertificate: ByteArray?,
         config: suspend ClientBuilder.() -> ClientBuilder,
     ): Client {
         Timber.d("Creating client with simplified sliding sync")
@@ -464,6 +479,7 @@ class RustMatrixAuthenticationService(
                 isMessageSearchAvailable = isMessageSearchAvailable(),
                 sessionDelegate = NoOpClientSessionDelegate,
                 autoEnableEncryption = false,
+                rootCertificate = rootCertificate,
             )
             .config()
             .build()
@@ -499,6 +515,7 @@ class RustMatrixAuthenticationService(
                 isMessageSearchAvailable = isMessageSearchAvailable(),
                 sessionDelegate = NoOpClientSessionDelegate,
                 autoEnableEncryption = false,
+                rootCertificate = null,
             )
             .serverNameOrHomeserverUrl(baseUrlOrServerName)
             .build()

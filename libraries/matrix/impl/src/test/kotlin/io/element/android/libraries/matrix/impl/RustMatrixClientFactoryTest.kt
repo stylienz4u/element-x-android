@@ -14,15 +14,20 @@ import io.element.android.libraries.featureflag.test.FakeFeatureFlagService
 import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.libraries.matrix.api.paths.SessionPaths
 import io.element.android.libraries.matrix.api.scanner.ContentScanner
+import io.element.android.libraries.matrix.api.server.LocalHomeserverTrust
+import io.element.android.libraries.matrix.api.server.TrustedHomeserver
 import io.element.android.libraries.matrix.impl.auth.FakeProxyProvider
 import io.element.android.libraries.matrix.impl.di.AppMatrixBindingContainer
 import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiClient
 import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiClientBuilder
+import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiHttpCertificate
+import io.element.android.libraries.matrix.impl.network.FakeHttpCertificateProvider
 import io.element.android.libraries.matrix.impl.room.FakeTimelineEventFilterFactory
 import io.element.android.libraries.matrix.impl.search.RustSearchBackfillService
 import io.element.android.libraries.matrix.impl.search.workmanager.SearchBackfillRequestBuilder
 import io.element.android.libraries.matrix.impl.storage.FakeSqliteStoreBuilderProvider
 import io.element.android.libraries.matrix.impl.storage.SqliteStoreBuilderProvider
+import io.element.android.libraries.matrix.test.server.FakeLocalHomeserverTrust
 import io.element.android.libraries.matrix.test.server.FakeSessionServerChecker
 import io.element.android.libraries.network.useragent.SimpleUserAgentProvider
 import io.element.android.libraries.sessionstorage.api.SessionStore
@@ -42,6 +47,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientDelegate
+import org.matrix.rustcomponents.sdk.HttpSettings
 import java.io.File
 import org.matrix.rustcomponents.sdk.SyncService as ClientSyncService
 
@@ -59,6 +65,46 @@ class RustMatrixClientFactoryTest {
         runCurrent()
         // 2 workers are scheduled: one for the search backfill and one for the vacuum
         scheduleWorkersLambda.assertions().isCalledExactly(2)
+        result.destroy()
+    }
+
+    @Test
+    fun `a homeserver with a certificate of its own is only reached with this certificate`() = runTest {
+        val sessionData = aSessionData()
+        val localHomeserverTrust = FakeLocalHomeserverTrust().apply {
+            remember(sessionData, TrustedHomeserver("https://192.168.1.5:8008/", "server.org", "a key", byteArrayOf(1, 2, 3)))
+        }
+        val httpSettings = mutableListOf<HttpSettings>()
+        val sut = createRustMatrixClientFactory(
+            workManagerScheduler = FakeWorkManagerScheduler(submitLambda = {}, cancelLambda = { _, _ -> }),
+            clientBuilderProvider = FakeClientBuilderProvider { FakeFfiClientBuilder(onHttpSettings = httpSettings::add) },
+            localHomeserverTrust = localHomeserverTrust,
+        )
+
+        val result = sut.create(sessionData)
+
+        val settings = httpSettings.single()
+        assertThat(settings.additionalRootCertificates!!.map { (it as FakeFfiHttpCertificate).der.toList() }).containsExactly(listOf<Byte>(1, 2, 3))
+        // Else an authority, or whoever gets a certificate from one, could vouch for another server at this address
+        assertThat(settings.disableBuiltInRootCertificates).isTrue()
+        assertThat(settings.disableSslVerification).isFalse()
+        result.destroy()
+    }
+
+    @Test
+    fun `the other homeservers are checked as usual`() = runTest {
+        val httpSettings = mutableListOf<HttpSettings>()
+        val sut = createRustMatrixClientFactory(
+            workManagerScheduler = FakeWorkManagerScheduler(submitLambda = {}, cancelLambda = { _, _ -> }),
+            clientBuilderProvider = FakeClientBuilderProvider { FakeFfiClientBuilder(onHttpSettings = httpSettings::add) },
+        )
+
+        val result = sut.create(aSessionData())
+
+        val settings = httpSettings.single()
+        assertThat(settings.additionalRootCertificates).isNull()
+        assertThat(settings.disableBuiltInRootCertificates).isFalse()
+        assertThat(settings.disableSslVerification).isFalse()
         result.destroy()
     }
 
@@ -111,6 +157,7 @@ fun TestScope.createRustMatrixClientFactory(
     clientBuilderProvider: ClientBuilderProvider = FakeClientBuilderProvider(),
     workManagerScheduler: FakeWorkManagerScheduler = FakeWorkManagerScheduler(cancelLambda = { _, _ -> }),
     sqliteStoreBuilderProvider: SqliteStoreBuilderProvider = FakeSqliteStoreBuilderProvider(),
+    localHomeserverTrust: LocalHomeserverTrust = FakeLocalHomeserverTrust(),
 ) = RustMatrixClientFactory(
     cacheDirectory = cacheDirectory,
     appCoroutineScope = backgroundScope,
@@ -128,6 +175,8 @@ fun TestScope.createRustMatrixClientFactory(
     clientBuilderEnterpriseHook = FakeClientBuilderEnterpriseHook(),
     innerMatrixClientFactory = createRustMatrixClientInnerFactory(sessionStore, workManagerScheduler),
     sessionServerChecker = FakeSessionServerChecker(),
+    localHomeserverTrust = localHomeserverTrust,
+    httpCertificateProvider = FakeHttpCertificateProvider(),
 )
 
 private fun TestScope.createRustMatrixClientInnerFactory(

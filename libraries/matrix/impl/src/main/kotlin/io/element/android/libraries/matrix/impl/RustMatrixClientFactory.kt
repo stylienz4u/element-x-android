@@ -20,8 +20,10 @@ import io.element.android.libraries.featureflag.api.FeatureFlagService
 import io.element.android.libraries.featureflag.api.FeatureFlags
 import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.libraries.matrix.api.paths.SessionPaths
+import io.element.android.libraries.matrix.api.server.LocalHomeserverTrust
 import io.element.android.libraries.matrix.api.server.SessionServerChecker
 import io.element.android.libraries.matrix.impl.analytics.UtdTracker
+import io.element.android.libraries.matrix.impl.network.HttpCertificateProvider
 import io.element.android.libraries.matrix.impl.paths.getSessionPaths
 import io.element.android.libraries.matrix.impl.scanner.RustContentScanner
 import io.element.android.libraries.matrix.impl.storage.SqliteStoreBuilderProvider
@@ -34,6 +36,7 @@ import kotlinx.coroutines.withContext
 import org.matrix.rustcomponents.sdk.ClientBuilder
 import org.matrix.rustcomponents.sdk.ClientSessionDelegate
 import org.matrix.rustcomponents.sdk.CrossProcessLockConfig
+import org.matrix.rustcomponents.sdk.HttpCertificate
 import org.matrix.rustcomponents.sdk.HttpSettings
 import org.matrix.rustcomponents.sdk.RequestConfig
 import org.matrix.rustcomponents.sdk.Session
@@ -66,6 +69,8 @@ class RustMatrixClientFactory(
     private val clientBuilderEnterpriseHook: ClientBuilderEnterpriseHook,
     private val innerMatrixClientFactory: RustMatrixClient.Factory,
     private val sessionServerChecker: SessionServerChecker,
+    private val localHomeserverTrust: LocalHomeserverTrust,
+    private val httpCertificateProvider: HttpCertificateProvider,
 ) {
     /**
      * Create a new [RustClientSessionDelegate]. Each client must have its own instance, since the delegate
@@ -102,6 +107,7 @@ class RustMatrixClientFactory(
             isMessageSearchAvailable = isMessageSearchAvailable,
             sessionDelegate = sessionDelegate,
             autoEnableEncryption = true,
+            rootCertificate = localHomeserverTrust.getRootCertificate(sessionData),
         )
             .homeserverUrl(sessionData.homeserverUrl)
             .enableAutomaticBackPagination(featureFlagService.isFeatureEnabled(FeatureFlags.AutomaticBackPagination))
@@ -158,6 +164,7 @@ class RustMatrixClientFactory(
         isMessageSearchAvailable: Boolean,
         sessionDelegate: ClientSessionDelegate,
         autoEnableEncryption: Boolean,
+        rootCertificate: ByteArray?,
     ): ClientBuilder {
         return clientBuilderProvider.provide()
             .run {
@@ -166,7 +173,7 @@ class RustMatrixClientFactory(
                     .setupClientBuilder(this)
             }
             .setSessionDelegate(sessionDelegate)
-            .httpSettings(httpSettings)
+            .httpSettings(httpSettings.onlyTrusting(rootCertificate?.let(httpCertificateProvider::provide)))
             // Only the final client must set up the backup and the cross-signing. A client used to login shares the same store,
             // and its SDK initialization task could still be running when the final client is created.
             .autoEnableBackups(autoEnableEncryption)
@@ -216,6 +223,18 @@ class RustMatrixClientFactory(
             .let {
                 (clientBuilderEnterpriseHook.beforeClientCreation(RustMatrixClientBuilder(it)) as RustMatrixClientBuilder).inner
             }
+    }
+}
+
+/**
+ * A homeserver with a certificate of its own is only reached with this one: the authorities which vouch for all the other homeservers
+ * have no say about it.
+ */
+private fun HttpSettings.onlyTrusting(rootCertificate: HttpCertificate?): HttpSettings {
+    return if (rootCertificate == null) {
+        this
+    } else {
+        copy(additionalRootCertificates = listOf(rootCertificate), disableBuiltInRootCertificates = true)
     }
 }
 

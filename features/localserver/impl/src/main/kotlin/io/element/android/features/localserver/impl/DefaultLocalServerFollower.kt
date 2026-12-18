@@ -109,13 +109,13 @@ class DefaultLocalServerFollower(
         val session = sessionStore.getSession(sessionId.value)?.takeIf { it.isTokenValid } ?: return Result.Found
         val address = session.localAddress() ?: return Result.Found
         val knownIdentity = serverIdentityStore.get(session) ?: return remember(sessionId, session, address)
-        var identity = serverIdentityProbe.probe(address)
+        var identity = serverIdentityProbe.probe(address)?.identity
         if (identity != knownIdentity) {
             // Without it, no local server can be reached
             if (!wifiMonitor.isConnected().first()) return Result.NotFound
             // It may just be starting again
             delay(SECOND_CHECK_DELAY)
-            identity = serverIdentityProbe.probe(address)
+            identity = serverIdentityProbe.probe(address)?.identity
         }
         if (identity == knownIdentity) return Result.Found
         val newAddress = localServerSearch.find(knownIdentity, address.port, searchDuration)
@@ -145,8 +145,8 @@ class DefaultLocalServerFollower(
     private suspend fun remember(sessionId: SessionId, session: SessionData, address: ServerAddress): Result {
         val sessionAge = session.loginTimestamp?.let { systemClock.epochMillis() - it.time }
         if (sessionAge == null || sessionAge !in 0..MAX_AGE_TO_REMEMBER.inWholeMilliseconds) return Result.Found
-        val identity = serverIdentityProbe.probe(address)?.takeIf { it.serverName == sessionId.domainName } ?: return Result.Unknown
-        serverIdentityStore.set(session, identity)
+        val proof = serverIdentityProbe.probe(address)?.takeIf { it.identity.serverName == sessionId.domainName } ?: return Result.Unknown
+        serverIdentityStore.set(session, proof)
         Timber.i("The server of $sessionId can be followed")
         return Result.Found
     }

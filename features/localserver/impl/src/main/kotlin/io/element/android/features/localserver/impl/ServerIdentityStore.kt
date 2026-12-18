@@ -19,13 +19,19 @@ import io.element.android.libraries.sessionstorage.api.SessionData
 import io.element.android.libraries.sessionstorage.api.observer.SessionListener
 import io.element.android.libraries.sessionstorage.api.observer.SessionObserver
 import kotlinx.coroutines.flow.first
+import kotlin.io.encoding.Base64
 
 /**
  * Remembers which server each session was created with. Signing in again starts from scratch, since it creates another device.
  */
 interface ServerIdentityStore {
     suspend fun get(session: SessionData): ServerIdentity?
-    suspend fun set(session: SessionData, identity: ServerIdentity)
+
+    /**
+     * @return the root certificate, DER encoded, to reach the server of [session] with.
+     */
+    suspend fun getCertificate(session: SessionData): ByteArray?
+    suspend fun set(session: SessionData, proof: ServerProof)
 }
 
 @SingleIn(AppScope::class)
@@ -56,10 +62,15 @@ class DefaultServerIdentityStore(
         )
     }
 
-    override suspend fun set(session: SessionData, identity: ServerIdentity) {
+    override suspend fun getCertificate(session: SessionData): ByteArray? {
+        return store.data.first()[session.key("certificate")]?.let { Base64.decode(it) }
+    }
+
+    override suspend fun set(session: SessionData, proof: ServerProof) {
         store.edit { prefs ->
-            prefs[session.key("serverName")] = identity.serverName
-            prefs[session.key("publicKey")] = identity.publicKey
+            prefs[session.key("serverName")] = proof.identity.serverName
+            prefs[session.key("publicKey")] = proof.identity.publicKey
+            prefs[session.key("certificate")] = Base64.encode(proof.certificate)
         }
     }
 

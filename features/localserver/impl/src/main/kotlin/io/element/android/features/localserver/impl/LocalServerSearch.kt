@@ -80,7 +80,7 @@ class DefaultLocalServerSearch(
     }
 
     private fun Flow<ServerAddress>.onlyServer(identity: ServerIdentity): Flow<ServerAddress> = flatMapMerge(MAX_CONCURRENT_PROBES) { address ->
-        flow { if (serverIdentityProbe.probe(address) == identity) emit(address) }
+        flow { if (serverIdentityProbe.probe(address)?.identity == identity) emit(address) }
     }
 
     private companion object {

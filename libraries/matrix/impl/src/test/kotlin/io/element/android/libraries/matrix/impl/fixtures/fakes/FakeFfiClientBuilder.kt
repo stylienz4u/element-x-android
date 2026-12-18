@@ -23,7 +23,10 @@ import uniffi.matrix_sdk_crypto.CollectStrategy
 import uniffi.matrix_sdk_crypto.DecryptionSettings
 
 class FakeFfiClientBuilder(
-    val buildResult: () -> Client = { FakeFfiClient(withUtdHook = {}) }
+    private val onServerNameOrHomeserverUrl: (String) -> Unit = {},
+    private val onHttpSettings: (HttpSettings) -> Unit = {},
+    // The last one, for the tests which give it as a trailing lambda
+    val buildResult: () -> Client = { FakeFfiClient(withUtdHook = {}) },
 ) : ClientBuilder(NoHandle) {
     override fun autoEnableBackups(autoEnableBackups: Boolean) = this
     override fun autoEnableCrossSigning(autoEnableCrossSigning: Boolean) = this
@@ -35,11 +38,11 @@ class FakeFfiClientBuilder(
     override fun requestConfig(config: RequestConfig) = this
     override fun roomKeyRecipientStrategy(strategy: CollectStrategy) = this
     override fun serverName(serverName: String) = this
-    override fun serverNameOrHomeserverUrl(serverNameOrUrl: String) = this
+    override fun serverNameOrHomeserverUrl(serverNameOrUrl: String) = apply { onServerNameOrHomeserverUrl(serverNameOrUrl) }
     override fun sessionPaths(dataPath: String, cachePath: String) = this
     override fun setSessionDelegate(sessionDelegate: ClientSessionDelegate) = this
     override fun slidingSyncVersionBuilder(versionBuilder: SlidingSyncVersionBuilder) = this
-    override fun httpSettings(settings: HttpSettings) = this
+    override fun httpSettings(settings: HttpSettings) = apply { onHttpSettings(settings) }
     override fun serverNameFromUserId(userId: String): ClientBuilder = this
     override fun enableShareHistoryOnInvite(enableShareHistoryOnInvite: Boolean): ClientBuilder = this
     override fun threadsEnabled(enabled: Boolean, threadSubscriptions: Boolean): ClientBuilder = this

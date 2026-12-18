@@ -27,24 +27,31 @@ internal val aClassifier = DefaultLocalNetworkAddressClassifier(object : DnsReso
     override suspend fun resolve(host: String): List<InetAddress> = listOf(InetAddress.getByName(host))
 })
 
+internal val aRootCertificate = byteArrayOf(1, 2, 3)
+
 internal class FakeServerIdentityProbe(
     val identities: MutableMap<ServerAddress, ServerIdentity> = mutableMapOf(),
 ) : ServerIdentityProbe {
     val probed = mutableListOf<ServerAddress>()
 
-    override suspend fun probe(address: ServerAddress): ServerIdentity? {
+    override suspend fun probe(address: ServerAddress): ServerProof? {
         probed.add(address)
-        return identities[address]
+        return identities[address]?.let { ServerProof(it, aRootCertificate) }
     }
 }
 
 internal class InMemoryServerIdentityStore(
     val identities: MutableMap<String, ServerIdentity> = mutableMapOf(),
 ) : ServerIdentityStore {
+    val certificates = mutableMapOf<String, ByteArray>()
+
     override suspend fun get(session: SessionData): ServerIdentity? = identities[session.userId]
 
-    override suspend fun set(session: SessionData, identity: ServerIdentity) {
-        identities[session.userId] = identity
+    override suspend fun getCertificate(session: SessionData): ByteArray? = certificates[session.userId]
+
+    override suspend fun set(session: SessionData, proof: ServerProof) {
+        identities[session.userId] = proof.identity
+        certificates[session.userId] = proof.certificate
     }
 }
 

@@ -23,6 +23,6 @@ class DefaultSessionServerChecker(
         val session = sessionStore.getSession(sessionId.value) ?: return false
         val address = ServerAddress.fromUrl(session.homeserverUrl) ?: return false
         val identity = serverIdentityStore.get(session) ?: return false
-        return serverIdentityProbe.probe(address) != identity
+        return serverIdentityProbe.probe(address)?.identity != identity
     }
 }

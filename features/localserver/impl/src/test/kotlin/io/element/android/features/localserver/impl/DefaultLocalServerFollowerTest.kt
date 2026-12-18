@@ -138,7 +138,7 @@ class DefaultLocalServerFollowerTest {
         identityStore.identities[aUserId.value] = aServer
         search.result = { identity, port -> newAddress.takeIf { identity == aServer && port == 8008 } }
         createFollower().followOnce(aUserId)
-        assertThat(switches).containsExactly(aUserId to "http://192.168.1.9:8008/")
+        assertThat(switches).containsExactly(aUserId to "https://192.168.1.9:8008/")
         assertThat(notifier.count).isEqualTo(1)
     }
 
@@ -148,7 +148,7 @@ class DefaultLocalServerFollowerTest {
         probe.identities[oldAddress] = anotherServer
         search.result = { _, _ -> newAddress }
         createFollower().followOnce(aUserId)
-        assertThat(switches).containsExactly(aUserId to "http://192.168.1.9:8008/")
+        assertThat(switches).containsExactly(aUserId to "https://192.168.1.9:8008/")
         // The known server is never replaced
         assertThat(identityStore.identities).containsExactly(aUserId.value, aServer)
     }
@@ -176,7 +176,6 @@ class DefaultLocalServerFollowerTest {
     @Test
     fun `followOnce - nothing happens for the other sessions`() = runTest {
         listOf(
-            aSession(homeserverUrl = "https://192.168.1.5:8008"),
             aSession(homeserverUrl = "https://matrix.org"),
             aSession(homeserverUrl = "http://8.8.8.8:8008"),
             aSession(homeserverUrl = "http://chat.local:8008"),

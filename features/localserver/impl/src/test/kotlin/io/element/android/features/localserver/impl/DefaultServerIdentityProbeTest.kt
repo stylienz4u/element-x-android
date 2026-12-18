@@ -17,23 +17,24 @@ import java.net.SocketException
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
-import java.security.spec.ECGenParameterSpec
 import java.util.Base64
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTimedValue
 
 class DefaultServerIdentityProbeTest {
-    private val keyPair = aKeyPair("secp256r1")
+    private val keyPair = aKeyPair()
+    private val certificate = aCertificate(of = keyPair)
 
     @Test
     fun `probe - a server which proves who it is`() {
         var request = emptyList<String>()
-        val identity = probe { address, nonce, lines ->
+        val proof = probe { address, nonce, lines ->
             request = lines
             answer(proof(address, nonce))
         }
-        assertThat(identity).isEqualTo(ServerIdentity(serverName = "chat.internal", publicKey = keyPair.encodedPublicKey()))
+        assertThat(proof?.identity).isEqualTo(ServerIdentity(serverName = "chat.internal", publicKey = keyPair.encodedPublicKey()))
+        assertThat(proof?.certificate).isEqualTo(certificate)
         assertThat(request.first()).matches("GET /_chat_server/v1/identity\\?nonce=[A-Za-z0-9_-]{43} HTTP/1.0")
         assertThat(request.drop(1).map { it.substringBefore(":") }).containsExactly("Host", "Accept")
     }
@@ -52,8 +53,42 @@ class DefaultServerIdentityProbeTest {
 
     @Test
     fun `probe - another device which copies the public key has no valid signature`() {
-        val attacker = aKeyPair("secp256r1")
+        val attacker = aKeyPair()
         assertThat(probe { address, nonce, _ -> answer(proof(address, nonce, signedBy = attacker)) }).isNull()
+    }
+
+    @Test
+    fun `probe - the certificate of another device is refused`() {
+        val attacker = aKeyPair()
+        // Somebody on the way changes the certificate, to read the password which is sent later
+        assertThat(probe { address, nonce, _ -> answer(proof(address, nonce, certificate = aCertificate(of = attacker))) }).isNull()
+    }
+
+    @Test
+    fun `probe - a certificate with the key of the server which the server did not make is refused`() {
+        val forged = aCertificate(of = keyPair, signedBy = aKeyPair())
+        assertThat(probe { address, nonce, _ -> answer(proof(address, nonce, certificate = forged)) }).isNull()
+    }
+
+    @Test
+    fun `probe - a certificate which the server made for another key is refused`() {
+        // Like the ones which the server shows on each connection, and which anybody can copy
+        val copied = aCertificate(of = aKeyPair(), signedBy = keyPair)
+        assertThat(probe { address, nonce, _ -> answer(proof(address, nonce, certificate = copied)) }).isNull()
+    }
+
+    @Test
+    fun `probe - an answer without certificate is refused`() {
+        val identity = probe { address, nonce, _ ->
+            answer(proof(address, nonce)).replace(Regex(""","certificate":"[^"]*""""), "").also { check("certificate" !in it) }
+        }
+        assertThat(identity).isNull()
+    }
+
+    @Test
+    fun `probe - only the certificate is kept`() {
+        val proof = probe { address, nonce, _ -> answer(proof(address, nonce, certificate = certificate + byteArrayOf(1, 2, 3))) }
+        assertThat(proof?.certificate).isEqualTo(certificate)
     }
 
     @Test
@@ -109,10 +144,25 @@ class DefaultServerIdentityProbeTest {
 
     @Test
     fun `probe - invalid encodings are refused`() {
-        listOf("publicKey" to "***", "publicKey" to "AAAA", "signature" to "***", "signature" to "AAAA", "signature" to "").forEach { (field, value) ->
+        listOf(
+            "publicKey" to "***",
+            "publicKey" to "AAAA",
+            "signature" to "***",
+            "signature" to "AAAA",
+            "signature" to "",
+            "certificate" to "***",
+            "certificate" to "AAAA",
+            "certificate" to "",
+        ).forEach { (field, value) ->
             val identity = probe { address, nonce, _ ->
                 val proof = proof(address, nonce)
-                answer(if (field == "signature") proof.copy(signature = value) else proof.copy(publicKey = value))
+                answer(
+                    when (field) {
+                        "signature" -> proof.copy(signature = value)
+                        "certificate" -> proof.copy(certificate = value)
+                        else -> proof.copy(publicKey = value)
+                    }
+                )
             }
             assertThat(identity).isNull()
         }
@@ -152,7 +202,14 @@ class DefaultServerIdentityProbeTest {
         assertThat(probe(port)).isNull()
     }
 
-    private data class Proof(val serverName: String, val address: String, val nonce: String, val publicKey: String, val signature: String)
+    private data class Proof(
+        val serverName: String,
+        val address: String,
+        val nonce: String,
+        val publicKey: String,
+        val signature: String,
+        val certificate: String,
+    )
 
     private fun proof(
         address: String,
@@ -162,6 +219,7 @@ class DefaultServerIdentityProbeTest {
         signedServerName: String = "chat.internal",
         signedAddress: String = address,
         signedNonce: String = nonce,
+        certificate: ByteArray = this.certificate,
     ): Proof {
         val algorithm = if (signedBy.private.algorithm == "RSA") "SHA256withRSA" else "SHA256withECDSA"
         val signature = Signature.getInstance(algorithm).run {
@@ -169,27 +227,35 @@ class DefaultServerIdentityProbeTest {
             update("chat-server-identity-v1\n$signedServerName\n$signedAddress\n$signedNonce".toByteArray())
             sign()
         }
-        return Proof("chat.internal", address, nonce, keyPair.encodedPublicKey(), Base64.getEncoder().encodeToString(signature))
+        return Proof(
+            serverName = "chat.internal",
+            address = address,
+            nonce = nonce,
+            publicKey = keyPair.encodedPublicKey(),
+            signature = Base64.getEncoder().encodeToString(signature),
+            certificate = Base64.getEncoder().encodeToString(certificate),
+        )
     }
 
     private fun answer(proof: Proof) = "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + with(proof) {
-        """{"name":"Office","server_name":"$serverName","address":"$address","nonce":"$nonce","public_key":"$publicKey","signature":"$signature"}"""
+        """{"name":"Office","server_name":"$serverName","address":"$address","nonce":"$nonce","public_key":"$publicKey",""" +
+            """"signature":"$signature","certificate":"$certificate"}"""
     }
 
-    private fun probe(answer: (address: String, nonce: String, request: List<String>) -> String): ServerIdentity? = probeWithSocket { socket ->
+    private fun probe(answer: (address: String, nonce: String, request: List<String>) -> String): ServerProof? = probeWithSocket { socket ->
         val request = socket.getInputStream().bufferedReader().lineSequence().takeWhile { it.isNotEmpty() }.toList()
         val nonce = request.first().substringAfter("nonce=").substringBefore(" ")
         socket.getOutputStream().write(answer("127.0.0.1:${socket.localPort}", nonce, request).toByteArray())
     }
 
-    private fun probeWithSocket(onConnection: (Socket) -> Unit): ServerIdentity? {
+    private fun probeWithSocket(onConnection: (Socket) -> Unit): ServerProof? {
         return ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             thread(isDaemon = true) { server.accept().use(onConnection) }
             probe(server.localPort)
         }
     }
 
-    private fun probe(port: Int): ServerIdentity? = runBlocking {
+    private fun probe(port: Int): ServerProof? = runBlocking {
         DefaultServerIdentityProbe(realDispatchers).probe(ServerAddress("127.0.0.1", port))
     }
 
@@ -198,8 +264,6 @@ class DefaultServerIdentityProbeTest {
     } catch (_: SocketException) {
         // Expected, the probe gave up
     }
-
-    private fun aKeyPair(curve: String) = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec(curve)) }.generateKeyPair()
 
     private fun KeyPair.encodedPublicKey() = Base64.getEncoder().encodeToString(public.encoded)
 }

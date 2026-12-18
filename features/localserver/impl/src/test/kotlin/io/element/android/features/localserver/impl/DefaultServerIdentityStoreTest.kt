@@ -24,24 +24,34 @@ class DefaultServerIdentityStoreTest : RobolectricTest() {
     @Test
     fun `each session has its server`() = runTest {
         assertThat(store.get(alice)).isNull()
-        store.set(alice, ServerIdentity("chat.internal", "key 1"))
-        store.set(bob, ServerIdentity("chat.internal", "key 2"))
+        assertThat(store.getCertificate(alice)).isNull()
+        store.set(alice, aProof("key 1", certificate = byteArrayOf(1, 2, 3)))
+        store.set(bob, aProof("key 2", certificate = byteArrayOf(-1, 0, 127)))
         assertThat(store.get(alice)).isEqualTo(ServerIdentity("chat.internal", "key 1"))
         assertThat(store.get(bob)).isEqualTo(ServerIdentity("chat.internal", "key 2"))
+        assertThat(store.getCertificate(alice)).isEqualTo(byteArrayOf(1, 2, 3))
+        assertThat(store.getCertificate(bob)).isEqualTo(byteArrayOf(-1, 0, 127))
     }
 
     @Test
     fun `signing in again starts from scratch`() = runTest {
-        store.set(alice, ServerIdentity("chat.internal", "key 1"))
+        store.set(alice, aProof("key 1"))
         assertThat(store.get(alice.copy(deviceId = "A2"))).isNull()
+        assertThat(store.getCertificate(alice.copy(deviceId = "A2"))).isNull()
     }
 
     @Test
     fun `the server of a removed session is forgotten`() = runTest {
-        store.set(alice, ServerIdentity("chat.internal", "key 1"))
-        store.set(bob, ServerIdentity("chat.internal", "key 2"))
+        store.set(alice, aProof("key 1"))
+        store.set(bob, aProof("key 2"))
         sessionObserver.onSessionDeleted(alice.userId)
         assertThat(store.get(alice)).isNull()
+        assertThat(store.getCertificate(alice)).isNull()
         assertThat(store.get(bob)).isNotNull()
+        assertThat(store.getCertificate(bob)).isNotNull()
+    }
+
+    private fun aProof(publicKey: String, certificate: ByteArray = aRootCertificate): ServerProof {
+        return ServerProof(ServerIdentity("chat.internal", publicKey), certificate)
     }
 }

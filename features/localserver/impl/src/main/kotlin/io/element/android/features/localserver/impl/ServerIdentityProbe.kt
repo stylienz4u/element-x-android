@@ -23,6 +23,8 @@ import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.SecureRandom
 import java.security.Signature
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.security.interfaces.ECPublicKey
 import java.security.spec.X509EncodedKeySpec
 import kotlin.io.encoding.Base64
@@ -39,17 +41,32 @@ data class ServerIdentity(
     val publicKey: String,
 )
 
+/**
+ * What a server has proven.
+ * @property identity Who it is.
+ * @property certificate The only root certificate, DER encoded, to accept for an encrypted connection to this server. It is not part of who
+ * the server is: a server makes another one, for the same key, each time it starts.
+ */
+class ServerProof(
+    val identity: ServerIdentity,
+    val certificate: ByteArray,
+)
+
 interface ServerIdentityProbe {
     /**
      * Ask the server at [address] to prove who it is. Nothing about the user is sent.
      * @return null if nothing answers, or if the proof is not valid.
      */
-    suspend fun probe(address: ServerAddress): ServerIdentity?
+    suspend fun probe(address: ServerAddress): ServerProof?
 }
 
 /**
  * The server signs a random value chosen here, so an old answer is useless, and the address it was reached at, so another device can not
  * forward the question to the real server and then receive what is sent to it.
+ *
+ * The answer is not encrypted, and it does not need to be: it comes with the certificate for the encrypted connections, which is only
+ * accepted when it is made with the key of the server. Somebody who changes the answer on its way gets a certificate which is refused, or one
+ * which only the server can use.
  *
  * Uses a plain socket because the network security config only lets http clients use clear text with a fixed list of domains, not with the
  * ip address of a local server.
@@ -65,18 +82,18 @@ class DefaultServerIdentityProbe(
         @SerialName("nonce") val nonce: String,
         @SerialName("public_key") val publicKey: String,
         @SerialName("signature") val signature: String,
+        @SerialName("certificate") val certificate: String,
     )
 
     private val json = Json { ignoreUnknownKeys = true }
     private val secureRandom = SecureRandom()
 
-    override suspend fun probe(address: ServerAddress): ServerIdentity? = withContext(coroutineDispatchers.io) {
+    override suspend fun probe(address: ServerAddress): ServerProof? = withContext(coroutineDispatchers.io) {
         try {
             val nonce = createNonce()
             ask(address, nonce)
                 ?.let { json.decodeFromString<Answer>(it) }
-                ?.takeIf { it.isValid(address, nonce) }
-                ?.let { ServerIdentity(serverName = it.serverName, publicKey = it.publicKey) }
+                ?.toProof(address, nonce)
         } catch (e: IOException) {
             Timber.d("No server identity at $address: ${e.message}")
             null
@@ -121,15 +138,29 @@ class DefaultServerIdentityProbe(
         body.takeIf { statusOkRegex.containsMatchIn(headers) }
     }
 
-    private fun Answer.isValid(expectedAddress: ServerAddress, expectedNonce: String): Boolean {
-        if (nonce != expectedNonce || address != expectedAddress.toString()) return false
+    /**
+     * @return null if the answer does not prove who the server is.
+     */
+    private fun Answer.toProof(expectedAddress: ServerAddress, expectedNonce: String): ServerProof? {
+        if (nonce != expectedNonce || address != expectedAddress.toString()) return null
         val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64.decode(publicKey))) as ECPublicKey
-        if (key.params.order.bitLength() != KEY_SIZE_BITS) return false
-        return Signature.getInstance("SHA256withECDSA").run {
+        if (key.params.order.bitLength() != KEY_SIZE_BITS) return null
+        val isSigned = Signature.getInstance("SHA256withECDSA").run {
             initVerify(key)
             update("$SIGNATURE_CONTEXT\n$serverName\n$address\n$nonce".toByteArray())
             verify(Base64.decode(signature))
         }
+        if (!isSigned) return null
+        val rootCertificate = CertificateFactory.getInstance("X.509").generateCertificate(Base64.decode(certificate).inputStream()) as X509Certificate
+        // The certificate is not signed with the rest of the answer. It is the one of the server only if it has the key which has just been
+        // proven, and then nobody else can make a connection which it accepts.
+        if (!rootCertificate.publicKey.encoded.contentEquals(key.encoded)) return null
+        // Throws if it was not made with this key
+        rootCertificate.verify(key)
+        return ServerProof(
+            identity = ServerIdentity(serverName = serverName, publicKey = publicKey),
+            certificate = rootCertificate.encoded,
+        )
     }
 
     private companion object {

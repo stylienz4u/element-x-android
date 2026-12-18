@@ -17,6 +17,8 @@ import io.element.android.features.enterprise.test.FakeEnterpriseService
 import io.element.android.libraries.featureflag.test.FakeFeatureFlagService
 import io.element.android.libraries.matrix.api.paths.SessionPaths
 import io.element.android.libraries.matrix.api.paths.UnusedSessionPathsCleaner
+import io.element.android.libraries.matrix.api.server.LocalHomeserverTrust
+import io.element.android.libraries.matrix.api.server.TrustedHomeserver
 import io.element.android.libraries.matrix.impl.ClientBuilderProvider
 import io.element.android.libraries.matrix.impl.FakeClientBuilderProvider
 import io.element.android.libraries.matrix.impl.auth.qrlogin.SdkQrCodeLoginData
@@ -24,6 +26,7 @@ import io.element.android.libraries.matrix.impl.createRustMatrixClientFactory
 import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiClient
 import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiClientBuilder
 import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiHomeserverLoginDetails
+import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiHttpCertificate
 import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiLoginWithQrCodeHandler
 import io.element.android.libraries.matrix.impl.fixtures.fakes.FakeFfiQrCodeData
 import io.element.android.libraries.matrix.impl.paths.DefaultUnusedSessionPathsCleaner
@@ -38,6 +41,7 @@ import io.element.android.libraries.matrix.test.auth.FakeOAuthRedirectUrlProvide
 import io.element.android.libraries.matrix.test.core.aBuildMeta
 import io.element.android.libraries.matrix.test.network.FakeHttpClientFactory
 import io.element.android.libraries.matrix.test.paths.FakeUnusedSessionPathsCleaner
+import io.element.android.libraries.matrix.test.server.FakeLocalHomeserverTrust
 import io.element.android.libraries.sessionstorage.api.SessionStore
 import io.element.android.libraries.sessionstorage.test.InMemorySessionStore
 import io.element.android.libraries.workmanager.test.FakeWorkManagerScheduler
@@ -55,6 +59,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.matrix.rustcomponents.sdk.Client
 import org.matrix.rustcomponents.sdk.ClientBuilder
+import org.matrix.rustcomponents.sdk.HttpSettings
 import org.matrix.rustcomponents.sdk.HumanQrLoginException
 import java.io.File
 
@@ -80,6 +85,114 @@ class RustMatrixAuthenticationServiceTest {
             ),
         )
         assertThat(sut.setHomeserver("matrix.org").isSuccess).isTrue()
+    }
+
+    @Test
+    fun `setHomeserver reaches a local homeserver which proves who it is encrypted, and only with its own certificate`() = runTest {
+        val homeservers = mutableListOf<String>()
+        val httpSettings = mutableListOf<HttpSettings>()
+        val sut = createRustMatrixAuthenticationService(
+            clientBuilderProvider = FakeClientBuilderProvider {
+                FakeFfiClientBuilder(
+                    buildResult = { aLoginFakeFfiClient() },
+                    onServerNameOrHomeserverUrl = homeservers::add,
+                    onHttpSettings = httpSettings::add,
+                )
+            },
+            localHomeserverTrust = FakeLocalHomeserverTrust(
+                discoverResult = { homeserver -> aTrustedHomeserver.takeIf { homeserver == "http://192.168.1.5:8008" } },
+            ),
+        )
+
+        assertThat(sut.setHomeserver("http://192.168.1.5:8008").isSuccess).isTrue()
+
+        assertThat(homeservers).containsExactly("https://192.168.1.5:8008/")
+        val settings = httpSettings.single()
+        assertThat(settings.additionalRootCertificates!!.map { (it as FakeFfiHttpCertificate).der }).containsExactly(aTrustedHomeserver.rootCertificate)
+        assertThat(settings.disableBuiltInRootCertificates).isTrue()
+    }
+
+    @Test
+    fun `setHomeserver reaches the other homeservers like before`() = runTest {
+        val homeservers = mutableListOf<String>()
+        val httpSettings = mutableListOf<HttpSettings>()
+        val sut = createRustMatrixAuthenticationService(
+            clientBuilderProvider = FakeClientBuilderProvider {
+                FakeFfiClientBuilder(
+                    buildResult = { aLoginFakeFfiClient() },
+                    onServerNameOrHomeserverUrl = homeservers::add,
+                    onHttpSettings = httpSettings::add,
+                )
+            },
+        )
+
+        assertThat(sut.setHomeserver("http://192.168.1.5:8008").isSuccess).isTrue()
+
+        assertThat(homeservers).containsExactly("http://192.168.1.5:8008")
+        assertThat(httpSettings.single().additionalRootCertificates).isNull()
+        assertThat(httpSettings.single().disableBuiltInRootCertificates).isFalse()
+    }
+
+    @Test
+    fun `login remembers who the homeserver is before it builds the client of the session, which needs it`() = runTest {
+        val events = mutableListOf<String>()
+        val httpSettings = mutableListOf<HttpSettings>()
+        val clients = ArrayDeque(
+            listOf(
+                { aLoginFakeFfiClient() },
+                {
+                    events.add("build session client")
+                    FakeFfiClient(withUtdHook = {})
+                },
+            )
+        )
+        val sut = createRustMatrixAuthenticationService(
+            clientBuilderProvider = FakeClientBuilderProvider {
+                FakeFfiClientBuilder(buildResult = clients.removeFirst(), onHttpSettings = httpSettings::add)
+            },
+            localHomeserverTrust = FakeLocalHomeserverTrust(
+                discoverResult = { aTrustedHomeserver },
+                onRemember = { sessionData, homeserver ->
+                    assertThat(homeserver).isSameInstanceAs(aTrustedHomeserver)
+                    events.add("remember the homeserver of ${sessionData.userId}")
+                },
+            ),
+        )
+
+        assertThat(sut.setHomeserver("http://192.168.1.5:8008").isSuccess).isTrue()
+        assertThat(sut.login("alice", "password").getOrNull()).isEqualTo(A_USER_ID)
+
+        assertThat(events).containsExactly("remember the homeserver of $A_USER_ID", "build session client").inOrder()
+        // The client used to log in, then the one of the session
+        assertThat(httpSettings).hasSize(2)
+        httpSettings.forEach { settings ->
+            assertThat(settings.additionalRootCertificates!!.map { (it as FakeFfiHttpCertificate).der }).containsExactly(aTrustedHomeserver.rootCertificate)
+            assertThat(settings.disableBuiltInRootCertificates).isTrue()
+        }
+    }
+
+    @Test
+    fun `login remembers nothing for a homeserver which was only tried before the one which is used`() = runTest {
+        val remembered = mutableListOf<String>()
+        val httpSettings = mutableListOf<HttpSettings>()
+        val clients = ArrayDeque(listOf({ aLoginFakeFfiClient() }, { aLoginFakeFfiClient() }, { FakeFfiClient(withUtdHook = {}) }))
+        val sut = createRustMatrixAuthenticationService(
+            clientBuilderProvider = FakeClientBuilderProvider {
+                FakeFfiClientBuilder(buildResult = clients.removeFirst(), onHttpSettings = httpSettings::add)
+            },
+            localHomeserverTrust = FakeLocalHomeserverTrust(
+                discoverResult = { homeserver -> aTrustedHomeserver.takeIf { homeserver == "http://192.168.1.5:8008" } },
+                onRemember = { sessionData, _ -> remembered.add(sessionData.userId) },
+            ),
+        )
+
+        assertThat(sut.setHomeserver("http://192.168.1.5:8008").isSuccess).isTrue()
+        assertThat(sut.setHomeserver("matrix.org").isSuccess).isTrue()
+        assertThat(sut.login("alice", "password").getOrNull()).isEqualTo(A_USER_ID)
+
+        assertThat(remembered).isEmpty()
+        // Only the first client, for the local homeserver, had its certificate
+        assertThat(httpSettings.map { it.disableBuiltInRootCertificates }).containsExactly(true, false, false).inOrder()
     }
 
     @Test
@@ -444,6 +557,7 @@ class RustMatrixAuthenticationServiceTest {
         sqliteStoreBuilderProvider: SqliteStoreBuilderProvider = FakeSqliteStoreBuilderProvider(),
         unusedSessionPathsCleaner: UnusedSessionPathsCleaner = FakeUnusedSessionPathsCleaner(cleanLambda = {}),
         clientEnterpriseHook: ClientEnterpriseHook = ClientEnterpriseHook {},
+        localHomeserverTrust: LocalHomeserverTrust = FakeLocalHomeserverTrust(),
     ): RustMatrixAuthenticationService {
         val rustMatrixClientFactory = createRustMatrixClientFactory(
             cacheDirectory = File("/cache"),
@@ -451,6 +565,7 @@ class RustMatrixAuthenticationServiceTest {
             clientBuilderProvider = clientBuilderProvider,
             workManagerScheduler = FakeWorkManagerScheduler(submitLambda = {}, cancelLambda = { _, _ -> }),
             sqliteStoreBuilderProvider = sqliteStoreBuilderProvider,
+            localHomeserverTrust = localHomeserverTrust,
         )
         return RustMatrixAuthenticationService(
             sessionPathsFactory = sessionPathsFactory,
@@ -467,6 +582,14 @@ class RustMatrixAuthenticationServiceTest {
             clientEnterpriseHook = clientEnterpriseHook,
             unusedSessionPathsCleaner = unusedSessionPathsCleaner,
             httpClientFactory = FakeHttpClientFactory(),
+            localHomeserverTrust = localHomeserverTrust,
         )
     }
 }
+
+private val aTrustedHomeserver = TrustedHomeserver(
+    url = "https://192.168.1.5:8008/",
+    serverName = "server.org",
+    publicKey = "a key",
+    rootCertificate = byteArrayOf(1, 2, 3),
+)

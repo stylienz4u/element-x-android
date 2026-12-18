@@ -17,14 +17,19 @@ data class ServerAddress(
     val host: String,
     val port: Int,
 ) {
-    val url = "http://$host:$port/"
+    /**
+     * A server which can be found again has proven who it is, and is always reached with its own certificate, see [ServerIdentityProbe].
+     */
+    val url = "https://$host:$port/"
 
     override fun toString() = "$host:$port"
 
     companion object {
         private const val DEFAULT_HTTP_PORT = 80
+        private const val DEFAULT_HTTPS_PORT = 443
         private const val MAX_PORT = 65_535
         private val ipv4Regex = Regex("""(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})""")
+        private val hostAndPortRegex = Regex("""([\d.]+):(\d{1,5})/?""")
 
         fun of(host: String, port: Int): ServerAddress? {
             val isIpv4 = ipv4Regex.matchEntire(host)?.groupValues?.drop(1)?.all { it.toInt() <= 0xff } == true
@@ -32,11 +37,27 @@ data class ServerAddress(
         }
 
         /**
-         * @return null if [url] is not an http url with an IPv4 address.
+         * @return null if [url] is not an http or https url with an IPv4 address.
          */
         fun fromUrl(url: String): ServerAddress? {
-            val uri = tryOrNull { URI(url) }?.takeIf { it.scheme.equals("http", ignoreCase = true) } ?: return null
-            return of(host = uri.host ?: return null, port = if (uri.port == -1) DEFAULT_HTTP_PORT else uri.port)
+            val uri = tryOrNull { URI(url) } ?: return null
+            val defaultPort = when (uri.scheme?.lowercase()) {
+                "http" -> DEFAULT_HTTP_PORT
+                "https" -> DEFAULT_HTTPS_PORT
+                else -> return null
+            }
+            return of(host = uri.host ?: return null, port = if (uri.port == -1) defaultPort else uri.port)
+        }
+
+        /**
+         * @param homeserver what the user entered to sign in: a url, or an address with its port.
+         * @return null if it has no IPv4 address.
+         */
+        fun fromUserInput(homeserver: String): ServerAddress? {
+            val input = homeserver.trim()
+            if ("://" in input) return fromUrl(input)
+            val (host, port) = hostAndPortRegex.matchEntire(input)?.destructured ?: return null
+            return of(host, port.toInt())
         }
     }
 }
