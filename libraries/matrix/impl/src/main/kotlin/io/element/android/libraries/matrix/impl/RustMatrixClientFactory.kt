@@ -21,7 +21,6 @@ import io.element.android.libraries.featureflag.api.FeatureFlags
 import io.element.android.libraries.matrix.api.core.SessionId
 import io.element.android.libraries.matrix.api.paths.SessionPaths
 import io.element.android.libraries.matrix.api.server.LocalHomeserverTrust
-import io.element.android.libraries.matrix.api.server.SessionServerChecker
 import io.element.android.libraries.matrix.impl.analytics.UtdTracker
 import io.element.android.libraries.matrix.impl.network.HttpCertificateProvider
 import io.element.android.libraries.matrix.impl.paths.getSessionPaths
@@ -68,7 +67,6 @@ class RustMatrixClientFactory(
     private val sqliteStoreBuilderProvider: SqliteStoreBuilderProvider,
     private val clientBuilderEnterpriseHook: ClientBuilderEnterpriseHook,
     private val innerMatrixClientFactory: RustMatrixClient.Factory,
-    private val sessionServerChecker: SessionServerChecker,
     private val localHomeserverTrust: LocalHomeserverTrust,
     private val httpCertificateProvider: HttpCertificateProvider,
 ) {
@@ -80,7 +78,6 @@ class RustMatrixClientFactory(
         sessionStore = sessionStore,
         appCoroutineScope = appCoroutineScope,
         analyticsService = analyticsService,
-        sessionServerChecker = sessionServerChecker,
     )
 
     suspend fun create(sessionData: SessionData): RustMatrixClient = withContext(coroutineDispatchers.io) {

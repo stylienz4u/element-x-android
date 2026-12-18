@@ -28,7 +28,6 @@ import io.element.android.libraries.matrix.impl.search.workmanager.SearchBackfil
 import io.element.android.libraries.matrix.impl.storage.FakeSqliteStoreBuilderProvider
 import io.element.android.libraries.matrix.impl.storage.SqliteStoreBuilderProvider
 import io.element.android.libraries.matrix.test.server.FakeLocalHomeserverTrust
-import io.element.android.libraries.matrix.test.server.FakeSessionServerChecker
 import io.element.android.libraries.network.useragent.SimpleUserAgentProvider
 import io.element.android.libraries.sessionstorage.api.SessionStore
 import io.element.android.libraries.sessionstorage.test.InMemorySessionStore
@@ -174,7 +173,6 @@ fun TestScope.createRustMatrixClientFactory(
     sqliteStoreBuilderProvider = sqliteStoreBuilderProvider,
     clientBuilderEnterpriseHook = FakeClientBuilderEnterpriseHook(),
     innerMatrixClientFactory = createRustMatrixClientInnerFactory(sessionStore, workManagerScheduler),
-    sessionServerChecker = FakeSessionServerChecker(),
     localHomeserverTrust = localHomeserverTrust,
     httpCertificateProvider = FakeHttpCertificateProvider(),
 )

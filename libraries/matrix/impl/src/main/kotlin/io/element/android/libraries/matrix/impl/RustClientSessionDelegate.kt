@@ -10,7 +10,6 @@ package io.element.android.libraries.matrix.impl
 
 import io.element.android.libraries.core.extensions.runCatchingExceptions
 import io.element.android.libraries.core.log.logger.LoggerTag
-import io.element.android.libraries.matrix.api.server.SessionServerChecker
 import io.element.android.libraries.matrix.impl.core.SdkBackgroundTaskError
 import io.element.android.libraries.matrix.impl.mapper.toSessionData
 import io.element.android.libraries.matrix.impl.paths.getSessionPaths
@@ -44,7 +43,6 @@ class RustClientSessionDelegate(
     private val sessionStore: SessionStore,
     private val appCoroutineScope: CoroutineScope,
     private val analyticsService: AnalyticsService,
-    private val sessionServerChecker: SessionServerChecker,
 ) : ClientSessionDelegate, ClientDelegate {
     // Used to ensure several calls to `didReceiveAuthError` don't trigger multiple logouts
     private val isLoggingOut = AtomicBoolean(false)
@@ -105,13 +103,6 @@ class RustClientSessionDelegate(
         runCatchingExceptions {
             Timber.tag(loggerTag.value).w("didReceiveAuthError(isSoftLogout=$isSoftLogout)")
             if (isLoggingOut.getAndSet(true).not()) {
-                // The client can be destroyed during this check, so only keep a reference to it afterwards
-                val sessionId = client.get()?.sessionId
-                if (sessionId != null && runBlocking { sessionServerChecker.isAnotherServer(sessionId) }) {
-                    Timber.tag(loggerTag.value).w("didReceiveAuthError -> not from the homeserver of the session, ignoring")
-                    isLoggingOut.set(false)
-                    return
-                }
                 Timber.tag(loggerTag.value).v("didReceiveAuthError -> do the cleanup")
                 // TODO handle isSoftLogout parameter.
                 val currentClient = client.get()
