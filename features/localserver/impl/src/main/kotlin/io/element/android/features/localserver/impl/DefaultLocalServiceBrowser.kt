@@ -24,11 +24,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -40,6 +42,8 @@ class DefaultLocalServiceBrowser(
     @ApplicationContext private val context: Context,
     private val buildVersionSdkIntProvider: BuildVersionSdkIntProvider,
 ) : LocalServiceBrowser {
+    private class DiscoveryNotStartedException(errorCode: Int) : Exception("Unable to browse local services, error $errorCode")
+
     private sealed interface Change {
         data class Resolved(val service: LocalService) : Change
         data class Lost(val name: String) : Change
@@ -53,6 +57,11 @@ class DefaultLocalServiceBrowser(
             }
         }
         .map { it.values.toList() }
+        .retryWhen { cause, _ ->
+            val canRetry = cause is DiscoveryNotStartedException
+            if (canRetry) delay(START_RETRY_DELAY)
+            canRetry
+        }
 
     private fun changes(serviceType: String): Flow<Change> = callbackFlow {
         val nsdManager = context.getSystemService(NsdManager::class.java)
@@ -69,8 +78,7 @@ class DefaultLocalServiceBrowser(
                     if (buildVersionSdkIntProvider.isAtLeast(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)) {
                         nsdManager.serviceUpdates(serviceInfo).collect { service -> send(Change.Resolved(service)) }
                     } else {
-                        resolveMutex.withLock { nsdManager.resolveWithRetry(serviceInfo) }
-                            ?.let { service -> send(Change.Resolved(service)) }
+                        send(Change.Resolved(nsdManager.resolveUntilFound(serviceInfo, resolveMutex)))
                     }
                 }
             }
@@ -82,7 +90,7 @@ class DefaultLocalServiceBrowser(
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                 Timber.w("Unable to browse local services, error $errorCode")
-                close()
+                close(DiscoveryNotStartedException(errorCode))
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
@@ -120,12 +128,17 @@ class DefaultLocalServiceBrowser(
         }
     }
 
-    private suspend fun NsdManager.resolveWithRetry(serviceInfo: NsdServiceInfo): LocalService? {
-        repeat(RESOLVE_ATTEMPTS) { attempt ->
-            if (attempt > 0) delay(1.seconds)
-            resolve(serviceInfo)?.let { return it }
+    /**
+     * Android only reports a service once while it is announced, so never give up. The caller cancels this when the service is lost.
+     */
+    private suspend fun NsdManager.resolveUntilFound(serviceInfo: NsdServiceInfo, mutex: Mutex): LocalService {
+        var retryDelay = 1.seconds
+        while (true) {
+            // Android may never answer if the device has left the network. The other services must not wait for that.
+            mutex.withLock { withTimeoutOrNull(RESOLVE_TIMEOUT) { resolve(serviceInfo) } }?.let { return it }
+            delay(retryDelay)
+            retryDelay = (retryDelay * 2).coerceAtMost(MAX_RETRY_DELAY)
         }
-        return null
     }
 
     @Suppress("DEPRECATION")
@@ -162,6 +175,8 @@ class DefaultLocalServiceBrowser(
     private companion object {
         // Do not let a misbehaving device on the network keep this one busy
         const val MAX_SERVICES = 20
-        const val RESOLVE_ATTEMPTS = 3
+        val RESOLVE_TIMEOUT = 5.seconds
+        val MAX_RETRY_DELAY = 30.seconds
+        val START_RETRY_DELAY = 5.seconds
     }
 }

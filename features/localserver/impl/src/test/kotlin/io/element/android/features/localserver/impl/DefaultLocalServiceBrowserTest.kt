@@ -24,11 +24,14 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.net.InetAddress
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 private const val A_TYPE = "_matrix-client._tcp"
 
@@ -62,19 +65,42 @@ class DefaultLocalServiceBrowserTest : RobolectricTest() {
     }
 
     @Test
-    fun `Android 13 - resolving is tried again after a failure, then abandoned`() = runTest {
+    fun `Android 13 - resolving is tried again after a failure, until the service is lost`() = runTest {
         createBrowser(sdkInt = 33).browse(A_TYPE).test {
             assertThat(awaitItem()).isEmpty()
             runCurrent()
             discoveryListener.captured.onServiceFound(aServiceInfo("A"))
-            repeat(3) { attempt ->
-                advanceUntilIdle()
-                assertThat(resolveListeners).hasSize(attempt + 1)
-                resolveListeners[attempt].onResolveFailed(aServiceInfo("A"), NsdManager.FAILURE_ALREADY_ACTIVE)
+            discoveryListener.captured.onServiceFound(aServiceInfo("B"))
+            // Android fails like this while it is still busy with a search from before
+            repeat(10) {
+                advanceTimeBy(1.minutes)
+                resolveListeners.last().onResolveFailed(aServiceInfo("any"), NsdManager.FAILURE_ALREADY_ACTIVE)
             }
-            advanceUntilIdle()
-            assertThat(resolveListeners).hasSize(3)
-            expectNoEvents()
+            discoveryListener.captured.onServiceLost(aServiceInfo("B"))
+            assertThat(awaitItem()).isEmpty()
+            advanceTimeBy(1.minutes)
+            resolveListeners.last().onServiceResolved(aServiceInfo("A", "192.168.1.1"))
+            assertThat(awaitItem()).containsExactly(LocalService("A", "192.168.1.1", 8008))
+            val attempts = resolveListeners.size
+            advanceTimeBy(1.hours)
+            assertThat(resolveListeners).hasSize(attempts)
+        }
+    }
+
+    @Test
+    fun `Android 13 - a service which is never resolved does not block the others`() = runTest {
+        createBrowser(sdkInt = 33).browse(A_TYPE).test {
+            assertThat(awaitItem()).isEmpty()
+            runCurrent()
+            // This device has left the network without a word, Android never answers
+            discoveryListener.captured.onServiceFound(aServiceInfo("Gone"))
+            discoveryListener.captured.onServiceFound(aServiceInfo("A"))
+            runCurrent()
+            assertThat(resolveListeners).hasSize(1)
+            advanceTimeBy(6.seconds)
+            assertThat(resolveListeners).hasSize(2)
+            resolveListeners[1].onServiceResolved(aServiceInfo("A", "192.168.1.1"))
+            assertThat(awaitItem()).containsExactly(LocalService("A", "192.168.1.1", 8008))
         }
     }
 
@@ -136,13 +162,21 @@ class DefaultLocalServiceBrowserTest : RobolectricTest() {
     }
 
     @Test
-    fun `a failure to start does not crash, even if stopping throws`() = runTest {
+    fun `a failure to start does not crash, even if stopping throws, and is tried again`() = runTest {
         every { nsdManager.stopServiceDiscovery(any()) } throws IllegalArgumentException("listener not registered")
         createBrowser(sdkInt = 34).browse(A_TYPE).test {
             assertThat(awaitItem()).isEmpty()
             runCurrent()
             discoveryListener.captured.onStartDiscoveryFailed(A_TYPE, NsdManager.FAILURE_INTERNAL_ERROR)
-            awaitComplete()
+            runCurrent()
+            verify(exactly = 1) { nsdManager.discoverServices(A_TYPE, NsdManager.PROTOCOL_DNS_SD, any<NsdManager.DiscoveryListener>()) }
+            advanceTimeBy(6.seconds)
+            verify(exactly = 2) { nsdManager.discoverServices(A_TYPE, NsdManager.PROTOCOL_DNS_SD, any<NsdManager.DiscoveryListener>()) }
+            assertThat(awaitItem()).isEmpty()
+            discoveryListener.captured.onServiceFound(aServiceInfo("A"))
+            runCurrent()
+            infoCallbacks.single().onServiceUpdated(aServiceInfo("A", "192.168.1.1"))
+            assertThat(awaitItem()).containsExactly(LocalService("A", "192.168.1.1", 8008))
         }
     }
 
