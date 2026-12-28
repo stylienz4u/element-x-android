@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -73,11 +74,14 @@ fun LocalServersView(
                 )
                 InfoText(stringResource(R.string.screen_change_server_local_servers_warning))
                 content.servers.forEach { server ->
-                    LocalServerRow(
-                        server = server,
-                        enabled = enabled,
-                        onClick = { onServerClick(server) },
-                    )
+                    // The list can change while a row is pressed. The press must not go to the server which takes its place.
+                    key(server.url) {
+                        LocalServerRow(
+                            server = server,
+                            enabled = enabled,
+                            onClick = { onServerClick(server) },
+                        )
+                    }
                 }
             }
         }
